@@ -415,6 +415,7 @@ function isSafeToReloadForUpdate() {
   if (alertsOn && Object.keys(unackedOrders).length > 0) return false; // a reload can re-lock audio mid-alert
   if (!document.getElementById("sv-panel").hidden) return false; // a top-up may be half-typed
   if (!document.getElementById("stamp-panel").hidden) return false;
+  if (!document.getElementById("close-order-panel").hidden) return false;
   if (!document.getElementById("staff-login").hidden) {
     const typed = document.getElementById("staff-login-email").value || document.getElementById("staff-login-password").value;
     if (typed) return false;
@@ -531,6 +532,8 @@ function buildCard(order) {
 
   setOrRemove(".order-note", order.note && `備註：${order.note}`);
   setOrRemove(".order-member", order.member_name);
+  const noShows = noShowCounts[order.user_id];
+  setOrRemove(".order-no-show", noShows ? `未取餐紀錄：${noShows} 次` : "");
   // Same wording as the printed label — see buildCustomerLabelModel() in print.js.
   card.querySelector(".order-payment").textContent = order.payment_method === "stored_value" ? "已用儲值支付" : "現場付款";
   setOrRemove(".order-discount", order.stamp_discount ? `集點折抵 -NT$${order.stamp_discount}` : "");
@@ -555,13 +558,16 @@ function buildCard(order) {
   if (order.status === "pending") {
     addAction("開始製作", "primary-btn", () => {
       acknowledgeOrders([order.id]);
-      updateStatus(order.id, "preparing");
+      updateStatus(order, "preparing");
     });
   } else if (order.status === "preparing") {
-    addAction("完成", "primary-btn", () => updateStatus(order.id, "ready"));
+    addAction("完成", "primary-btn", () => updateStatus(order, "ready"));
   } else if (order.status === "ready") {
-    addAction("已取餐", "primary-btn", () => updateStatus(order.id, "completed"));
+    addAction("已取餐", "primary-btn", () => updateStatus(order, "completed"));
   }
+
+  addAction("取消訂單", "close-btn", () => openClosePanel(order, "cancelled"));
+  if (canMarkNoShow(order)) addAction("未取餐", "close-btn", () => openClosePanel(order, "no_show"));
 
   return card;
 }
@@ -570,31 +576,162 @@ function buildCard(order) {
 // doesn't allow isn't an error — it just matches 0 rows — so "no row
 // came back" is treated as a failure too; a permissions problem must
 // never look like success. Returns true only if the row really changed.
-async function updateOrderRow(orderId, changes) {
-  const { data, error } = await staffClient.from("orders").update(changes).eq("id", orderId).select("id");
+// `fromStatus`: only change it if it still has this status, so a tap on an
+// out-of-date card can't undo what another device just did.
+async function updateOrderRow(orderId, changes, fromStatus = null) {
+  let query = staffClient.from("orders").update(changes).eq("id", orderId);
+  if (fromStatus) query = query.eq("status", fromStatus);
+  const { data, error } = await query.select("id");
   if (error) {
     console.error("[Orders] update failed", changes, error);
     return false;
   }
   if (!data || data.length === 0) {
-    console.error("[Orders] update matched 0 rows (no permission, or the order no longer exists)", orderId, changes);
+    console.error("[Orders] update matched 0 rows (no permission, or the order changed or no longer exists)", orderId, changes);
     return false;
   }
   return true;
 }
 
-async function updateStatus(orderId, newStatus) {
+async function updateStatus(order, newStatus) {
   if (!(await ensureStaffSession())) {
     // Signed out already shows the sign-in screen; offline must say so.
     if (!document.getElementById("staff-dashboard").hidden) alert("無法連線，訂單狀態沒有變更。請檢查網路後再試。");
     return;
   }
-  const ok = await updateOrderRow(orderId, { status: newStatus });
+  const ok = await updateOrderRow(order.id, { status: newStatus }, order.status);
   if (!ok) {
-    alert("更新失敗：訂單狀態沒有變更。可能是登入已失效或沒有權限，請重新整理頁面後再試。");
+    alert("更新失敗：訂單狀態沒有變更。可能已在其他裝置更新或取消，請查看最新狀態。若仍無法更新，請重新整理頁面。");
+    refresh();
     return;
   }
   refresh();
+}
+
+// ============================================================
+// 取消訂單 / 未取餐 — through the close-order Edge Function, never a direct
+// table write: cancelling can move money. It checks this device's staff
+// sign-in, and the PIN too when stored value will be refunded. Asking
+// twice is safe (one refund), so a lost connection just says try again.
+// ============================================================
+const NO_SHOW_REFRESH_MS = 60 * 1000;
+let noShowCounts = {}; // { user_id: times }, members with an open order only
+let noShowLoadedFor = "";
+let noShowLoadedAt = 0;
+let closeTarget = null; // { order, status } while the panel is open
+
+function canMarkNoShow(order) {
+  return order.status === "ready" && (!order.pickup_slot || Date.parse(order.pickup_slot) <= Date.now());
+}
+
+// Guests have no id, so they can't be counted. Test orders never count.
+async function loadNoShowCounts(orders) {
+  const ids = [...new Set(orders.map((o) => o.user_id).filter(Boolean))].sort();
+  const key = ids.join();
+  if (ids.length === 0 || (key === noShowLoadedFor && Date.now() - noShowLoadedAt < NO_SHOW_REFRESH_MS)) return;
+  noShowLoadedFor = key;
+  noShowLoadedAt = Date.now();
+  const { data, error } = await staffClient
+    .from("orders")
+    .select("user_id")
+    .eq("status", "no_show")
+    .eq("is_test", false)
+    .in("user_id", ids);
+  if (error) {
+    console.error("[NoShow] count failed", error); // keep the last known counts
+    return;
+  }
+  const counts = {};
+  data.forEach((row) => (counts[row.user_id] = (counts[row.user_id] || 0) + 1));
+  noShowCounts = counts;
+  if (pollTimer && latestOrders) renderOrders(latestOrders, latestTestOrders);
+}
+
+function openClosePanel(order, status) {
+  closeTarget = { order, status };
+  const cancelling = status === "cancelled";
+  const storedValue = order.payment_method === "stored_value";
+  const lines = [];
+  if (cancelling) {
+    if (storedValue) lines.push(`NT$${order.total} 會退回會員儲值。`);
+    lines.push("顧客不會收到通知，請自行聯絡。");
+  } else {
+    if (storedValue) lines.push("已付的儲值不會退回。");
+    lines.push(order.user_id ? "會列入這位會員的未取餐紀錄。" : "訪客訂單無法累計未取餐次數。");
+  }
+  lines.push("確認後無法復原。");
+
+  document.getElementById("close-order-title").textContent = `${cancelling ? "取消訂單" : "未取餐"} #${order.short_id}？`;
+  document.getElementById("close-order-text").textContent = lines.join("\n");
+  document.getElementById("close-order-submit").textContent = cancelling ? "確認取消訂單" : "確認未取餐";
+  document.getElementById("close-order-pin-row").hidden = !(cancelling && storedValue);
+  document.getElementById("close-order-pin").value = "";
+  document.getElementById("close-order-error").hidden = true;
+  document.getElementById("close-order-backdrop").hidden = false;
+  document.getElementById("close-order-panel").hidden = false;
+}
+
+function dismissClosePanel() {
+  if (document.getElementById("close-order-submit").disabled) return; // wait for the answer
+  closeTarget = null;
+  document.getElementById("close-order-pin").value = "";
+  document.getElementById("close-order-backdrop").hidden = true;
+  document.getElementById("close-order-panel").hidden = true;
+  maybeReloadForUpdate();
+}
+
+async function submitCloseOrder() {
+  const errorEl = document.getElementById("close-order-error");
+  const showError = (kind, message) => {
+    errorEl.className = `sv-error ${kind}`;
+    errorEl.textContent = message;
+    errorEl.hidden = false;
+  };
+  const btn = document.getElementById("close-order-submit");
+  if (btn.disabled || !closeTarget) return;
+  errorEl.hidden = true;
+
+  const { order, status } = closeTarget;
+  const payload = { order_id: order.id, status };
+  if (!document.getElementById("close-order-pin-row").hidden) {
+    payload.pin = document.getElementById("close-order-pin").value.trim();
+    if (!payload.pin) return showError("generic", "請輸入PIN碼");
+  }
+
+  btn.disabled = true;
+  let result;
+  try {
+    if (await ensureStaffSession()) {
+      const { data } = await staffClient.auth.getSession();
+      result = await callStoredValueFunction("close-order", payload, data.session.access_token);
+    } else {
+      result = { ok: false, code: "network" };
+    }
+  } catch (err) {
+    console.error("[CloseOrder] failed", err);
+    result = { ok: false, code: "network" };
+  } finally {
+    btn.disabled = false;
+  }
+
+  if (result.ok) {
+    acknowledgeOrders([order.id]);
+    noShowLoadedAt = 0;
+    dismissClosePanel();
+    refresh();
+    if (result.refunded > 0) alert(`#${order.short_id} 已取消，NT$${result.refunded} 已退回。會員目前餘額 NT$${result.balance}。`);
+  } else if (result.code === "invalid_pin") {
+    showError("pin", "PIN碼錯誤");
+  } else if (result.code === "not_staff") {
+    showError("generic", "⚠️ 登入已失效，請登出後重新登入");
+  } else if (result.code === "too_early") {
+    showError("generic", "⚠️ 訂單尚未完成，或取餐時間還沒到");
+  } else if (result.code === "already_closed" || result.code === "order_not_found") {
+    showError("generic", "⚠️ 這筆訂單已經結束，請關閉後查看最新狀態");
+    refresh();
+  } else {
+    showError("generic", "⚠️ 無法確認是否完成，請再按一次。不會重複退款。");
+  }
 }
 
 // Shape ThermalPrinter.printOrder()/buildReceiptPreview() both expect
@@ -907,6 +1044,7 @@ async function refresh() {
 
 let refreshSeq = 0;
 let lastAppliedSeq = 0;
+let latestTestOrders = [];
 let latestOrders = null;  // live orders from the last good poll; null until there is one
 let lastRenderKey = null; // skips re-rendering when nothing changed, so a poll can't swallow a tap
 
@@ -928,17 +1066,20 @@ async function refreshOnce() {
   // the DB query so both views come from the same poll tick and can't
   // drift out of sync with each other.
   latestOrders = orders.filter((o) => !o.is_test);
-  const testOrders = orders.filter((o) => o.is_test);
+  latestTestOrders = orders.filter((o) => o.is_test);
 
   trackNewOrders(latestOrders);
-  renderOrders(latestOrders, testOrders);
+  renderOrders(latestOrders, latestTestOrders);
+  loadNoShowCounts(orders); // not awaited: the queue never waits for it
   autoPrintPendingOrders(latestOrders); // test orders are never auto-printed
 }
 
 function renderOrders(liveOrders, testOrders) {
   // Today's date is part of the key: at Taipei midnight 預約訂單 move into
   // the live columns even though no order changed.
-  const key = JSON.stringify([taipeiDayNumber(Date.now()), printingOn, [...printFailed], liveOrders, testOrders]);
+  // 未取餐 appears when a pickup time passes, also without an order changing.
+  const overdue = [...liveOrders, ...testOrders].filter(canMarkNoShow).map((o) => o.id);
+  const key = JSON.stringify([taipeiDayNumber(Date.now()), printingOn, [...printFailed], liveOrders, testOrders, overdue, noShowCounts]);
   if (key === lastRenderKey) return;
   lastRenderKey = key;
 
@@ -1252,13 +1393,13 @@ let svSearchDebounce = null;
 // branch on `.code` the same way regardless of which case it was —
 // only the "network" code is synthesized here rather than coming from
 // the function itself.
-async function callStoredValueFunction(name, payload) {
+async function callStoredValueFunction(name, payload, token = SUPABASE_ANON_KEY) {
   try {
     const res = await fetch(`${EDGE_FUNCTIONS_BASE}/${name}`, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
-        Authorization: `Bearer ${SUPABASE_ANON_KEY}`,
+        Authorization: `Bearer ${token}`,
       },
       body: JSON.stringify(payload),
     });
@@ -1605,6 +1746,13 @@ async function submitStampSetting() {
     showError("generic", "⚠️ 無法確認是否已變更，請關閉後查看目前狀態再試");
   }
 }
+
+document.getElementById("close-order-dismiss").addEventListener("click", dismissClosePanel);
+document.getElementById("close-order-backdrop").addEventListener("click", dismissClosePanel);
+document.getElementById("close-order-submit").addEventListener("click", submitCloseOrder);
+document.getElementById("close-order-pin").addEventListener("keydown", (e) => {
+  if (e.key === "Enter") submitCloseOrder();
+});
 
 document.getElementById("stamp-switch").addEventListener("click", openStampPanel);
 document.getElementById("stamp-close").addEventListener("click", closeStampPanel);

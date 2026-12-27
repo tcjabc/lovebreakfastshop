@@ -8,7 +8,7 @@
 //
 // Returns:
 //   orders — the member's last 20 NON-test orders, newest first, with
-//     only what buildOrderHistoryItem() shows: created_at, total,
+//     only what buildOrderHistoryItem() shows: created_at, status, total,
 //     stamp_discount, payment_method, and items trimmed to
 //     { name, modifiers, qty }.
 //   frequent_item_ids — up to 5 item ids, computed exactly as app.js's
@@ -89,7 +89,7 @@ Deno.serve(async (req: Request) => {
     // (a) order history — non-test only, newest first, capped
     const { data: history, error: historyError } = await supabase
       .from("orders")
-      .select("created_at, total, stamp_discount, payment_method, items")
+      .select("created_at, status, total, stamp_discount, payment_method, items")
       .eq("user_id", userId)
       .eq("is_test", false)
       .order("created_at", { ascending: false })
@@ -100,6 +100,7 @@ Deno.serve(async (req: Request) => {
     }
     const orders = (history ?? []).map((o) => ({
       created_at: o.created_at,
+      status: o.status,
       total: o.total,
       stamp_discount: o.stamp_discount,
       payment_method: o.payment_method,

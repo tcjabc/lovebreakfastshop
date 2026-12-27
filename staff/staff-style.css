@@ -264,6 +264,7 @@ body {
 }
 
 .order-member,
+.order-no-show,
 .order-discount {
   font-size: 15px;
   margin-bottom: 4px;
@@ -276,6 +277,11 @@ body {
   column-gap: 12px;
   font-weight: 700;
   font-size: 16px;
+}
+
+.order-no-show {
+  color: var(--color-primary);
+  font-weight: 700;
 }
 
 .order-total {
@@ -324,6 +330,13 @@ body {
 
 .primary-btn:active {
   background: var(--color-primary-hover);
+}
+
+/* 取消訂單 / 未取餐: quiet, under the main button. */
+.close-btn {
+  border: 1.5px solid var(--clay-line);
+  background: white;
+  color: var(--color-text);
 }
 
 /* Receipt preview modal */

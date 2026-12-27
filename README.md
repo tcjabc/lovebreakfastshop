@@ -233,6 +233,14 @@ nothing further to configure. `staff/index.html`'s dashboard keeps
 auto-print, showing them instead in their own "🧪 測試訂單" section
 so they're still checkable by hand.
 
+### Cancelling and no-shows
+
+Run `supabase/sql/09_close_order.sql`, then deploy `close-order` (keep JWT
+verification on), `place-order`, `get-stamp-progress` and `member-orders`,
+then the site. Staff then get 取消訂單 on every open order, and 未取餐 once a
+ready order's pickup time has passed. Cancelling returns stored value and
+asks for the staff PIN when it does; 未取餐 refunds nothing.
+
 ### Stored Value
 
 **Status:** schema/functions, the staff top-up panel (`staff/index.html`'s
@@ -240,7 +248,8 @@ so they're still checkable by hand.
 section's own heading used to say "backend only — no staff/checkout UI
 yet," which went stale as soon as the staff panel shipped and is fully
 out of date after checkout wiring; corrected here rather than left
-misleading for the next reader. Refunds still aren't wired up.
+misleading for the next reader. Cancelling an open order refunds it (see
+"Cancelling and no-shows" below).
 
 Backend for a per-member stored-value balance: a `members.user_id`-keyed
 account with an append-only transaction log, moved only through two

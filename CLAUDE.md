@@ -189,6 +189,25 @@ phone and the shop tablet can be set differently:
 * The screen is held on with the Wake Lock API; if refused, a hint says
   to turn off auto-lock. A locked phone does NOT alert.
 
+## Cancelling and no-shows (`close-order`)
+
+`orders.status` has two more end states: `cancelled` (取消訂單) and
+`no_show` (未取餐). Only `close_order()` (`supabase/sql/09_close_order.sql`),
+called by the `close-order` Edge Function, may set them. A trigger blocks
+setting them directly and makes both final, so an old staff page can't
+revive a refunded order.
+
+* **取消訂單** (any open order): refunds stored value from the ledger, once
+  only; frees the pickup place if it's still ahead; gives back a stamp-card
+  drink. Needs the staff sign-in, plus the Supabase `STAFF_PIN` when
+  money is refunded.
+* **未取餐** (ready, and pickup time passed): no refund, nothing freed. Staff
+  sign-in only. Member cards show 未取餐紀錄：N 次. It never blocks anyone,
+  and guests can't be counted.
+* Neither counts towards stamps. Asking twice is safe.
+* `updateStatus()` only moves an order still in the status the card shows.
+* The customer isn't notified; staff contact them.
+
 ## Backend: Supabase
 
 Free-tier Supabase project already created (`lovebreakfastshop`,
@@ -270,7 +289,7 @@ the now-`uuid` column.
 
 **All SQL for this project is hand-run, never applied automatically.**
 Every change lives as a numbered file in `supabase/sql/` (`00`
-through `08` as of this writing) — drafted here, reviewed in chat, then
+through `09` as of this writing) — drafted here, reviewed in chat, then
 run manually by the project owner in the Supabase SQL editor. See
 `supabase/sql/README.md` for what each file does and the safe run
 order.
@@ -310,8 +329,8 @@ someone else's identity being spoofed. Two shared helpers in
   surfaces to the client as `auth_unavailable` (LINE unreachable, not
   the token's fault), never treated the same as a genuinely bad token.
 * **`verifyStaffPin.ts`** — for the staff-initiated functions
-  (`topup-stored-value`, `get-stored-value-balance-staff`, and
-  changing `shop-settings`): staff have
+  (`topup-stored-value`, `get-stored-value-balance-staff`,
+  changing `shop-settings`, and refunds in `close-order`): staff have
   no LINE identity of their own, so these gate on the `STAFF_PIN`
   Edge Function secret instead, compared with a constant-time check
   (never `===`) so response timing can't leak the PIN a character at a
@@ -555,9 +574,9 @@ staff turn on 集點活動 on the staff page. All stamp code stays in place.
 
 **Known gaps, not yet done:**
 
-* **Stored Value refunds.** Spend and top-up are both wired end-to-end;
-  refunds (e.g. a cancelled order that was paid with stored value)
-  aren't — see README's "Stored Value" status note.
+* **Stored Value refunds** only happen by cancelling an open order (see
+  "Cancelling and no-shows"). A collected or uncollected order can't be
+  refunded from the app.
 * **Stamp-card discount isn't itemized on receipts.** When a stamp-card
   drink is redeemed, the printed/chat receipt's line items still show
   full price even though the total is correctly discounted — see

@@ -1922,6 +1922,15 @@ function buildOrderHistoryItem(order) {
   });
   item.appendChild(lines);
 
+  const closedText = { cancelled: "已取消", no_show: "未取餐" }[order.status];
+  if (closedText) {
+    const closed = document.createElement("div");
+    closed.className = "order-history-discount";
+    closed.textContent =
+      order.status === "cancelled" && order.payment_method === "stored_value" ? `${closedText}，儲值已退回` : closedText;
+    item.appendChild(closed);
+  }
+
   if (order.stamp_discount > 0) {
     const discount = document.createElement("div");
     discount.className = "order-history-discount";

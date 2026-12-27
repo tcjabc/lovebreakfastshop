@@ -26,6 +26,7 @@ export interface StampProgress {
 // `since`: when the stamp card was switched ON (loadStampSetting()).
 // Orders before it don't count, so spending while it was OFF never earns
 // a stamp. Callers must check the setting is enabled first.
+// Cancelled and uncollected orders don't count either.
 export async function computeStampProgress(
   supabase: SupabaseClient,
   userId: string,
@@ -47,6 +48,7 @@ export async function computeStampProgress(
       .from("orders")
       .select("total")
       .eq("user_id", userId)
+      .not("status", "in", "(cancelled,no_show)")
       .gte("created_at", Date.parse(startUtc) >= sinceMs ? startUtc : since)
       .lt("created_at", endUtc);
     if (error) throw error;
