@@ -2406,7 +2406,14 @@ async function submitOrder() {
   // good, and an expired one there already gets its own explicit relogin
   // path (auth_invalid below), rather than silently checking out as a guest.
   const idToken = rawIdToken();
-  if (idToken) request.id_token = idToken;
+  if (idToken) {
+    request.id_token = idToken;
+  } else if (currentMember.userId) {
+    // The page shows them as a member but LINE gave no token. Sent as is,
+    // place-order would save this as a guest's order without saying so.
+    await handlePlaceOrderFailure({ code: "auth_missing" }, lineKeys);
+    return;
+  }
 
   const submitBtn = document.getElementById("submit-order");
   submitBtn.disabled = true;
@@ -2749,6 +2756,14 @@ async function handlePlaceOrderFailure(result, lineKeys) {
 
     case "auth_invalid":
       if (confirm(`LINE登入已過期，請重新登入。${ORDER_NOT_CHARGED}\n\n要現在重新登入嗎？`)) {
+        reloginWithLine();
+      }
+      return;
+
+    // Raised by submitOrder() itself, before anything is sent. Logging out
+    // is the way on for someone LINE keeps giving no token.
+    case "auth_missing":
+      if (confirm(`無法確認您的LINE登入，這次未送出訂單。\n\n要現在重新登入嗎？\n\n若仍無法送出，請點右上角頭像登出，再以訪客身份下單。`)) {
         reloginWithLine();
       }
       return;
