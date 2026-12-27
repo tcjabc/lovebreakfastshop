@@ -1174,6 +1174,46 @@ function buildOrderMessage(saved, note) {
   return lines.join("\n");
 }
 
+// Header of the card below: 樂福 + order number, with the logo on the
+// right. LINE downloads the image itself, so it needs a full public HTTPS
+// address; on a non-https page (local dev) the header is text only.
+// Rounded corners, not a circle, which would crop the artwork.
+const FLEX_LOGO_PATH = "/assets/icon-192.png?v=20260928";
+function buildOrderFlexHeader(saved, withLogo) {
+  const header = {
+    type: "box",
+    layout: "vertical",
+    backgroundColor: "#e0132b",
+    paddingAll: "16px",
+    contents: [
+      { type: "text", text: "樂福", weight: "bold", size: "xl", color: "#ffffff" },
+      { type: "text", text: `訂單編號 #${saved.short_id}`, size: "sm", color: "#ffffff", margin: "sm" },
+    ],
+  };
+  if (!withLogo || location.protocol !== "https:") return header;
+
+  return {
+    ...header,
+    layout: "horizontal",
+    alignItems: "center",
+    spacing: "md",
+    contents: [
+      { type: "box", layout: "vertical", flex: 1, contents: header.contents },
+      {
+        type: "box",
+        layout: "vertical",
+        flex: 0,
+        width: "48px",
+        height: "48px",
+        cornerRadius: "10px",
+        contents: [
+          { type: "image", url: location.origin + FLEX_LOGO_PATH, size: "full", aspectRatio: "1:1", aspectMode: "cover" },
+        ],
+      },
+    ],
+  };
+}
+
 // Flex Message "receipt card" sent into the LINE chat after a
 // successful order — same Signature Red palette as style.css, hardcoded
 // here since Flex Message JSON is sent to LINE's API, not rendered by
@@ -1181,7 +1221,7 @@ function buildOrderMessage(saved, note) {
 // Everything on it comes from `saved`, place-order's response: the
 // server-priced items/total, stamp discount, payment method, stamp
 // snapshot and balance — the same values staff see and print.
-function buildOrderFlexMessage(saved, note, pickupTimeText) {
+function buildOrderFlexMessage(saved, note, pickupTimeText, { withLogo = true } = {}) {
   const itemRows = saved.items.map((item) => ({
     type: "box",
     layout: "horizontal",
@@ -1327,16 +1367,7 @@ function buildOrderFlexMessage(saved, note, pickupTimeText) {
     altText: buildOrderMessage(saved, note) + `\n訂單編號 #${saved.short_id}`,
     contents: {
       type: "bubble",
-      header: {
-        type: "box",
-        layout: "vertical",
-        backgroundColor: "#e0132b",
-        paddingAll: "16px",
-        contents: [
-          { type: "text", text: "樂福", weight: "bold", size: "xl", color: "#ffffff" },
-          { type: "text", text: `訂單編號 #${saved.short_id}`, size: "sm", color: "#ffffff", margin: "sm" },
-        ],
-      },
+      header: buildOrderFlexHeader(saved, withLogo),
       body: {
         type: "box",
         layout: "vertical",
@@ -2261,7 +2292,13 @@ async function submitOrder() {
       // (optional — remove this block if you'd rather rely on the
       // staff tablet only).
       if (liff.isInClient()) {
-        await liff.sendMessages([buildOrderFlexMessage(saved, note, pickupTimeText)]);
+        try {
+          await liff.sendMessages([buildOrderFlexMessage(saved, note, pickupTimeText)]);
+        } catch (err) {
+          // The logo must never cost the customer their card.
+          console.warn("LIFF sendMessages failed, retrying without the logo:", err);
+          await liff.sendMessages([buildOrderFlexMessage(saved, note, pickupTimeText, { withLogo: false })]);
+        }
       }
     } catch (err) {
       console.error("LIFF sendMessages failed (order already saved, continuing):", err);
