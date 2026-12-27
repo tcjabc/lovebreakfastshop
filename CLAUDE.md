@@ -184,15 +184,18 @@ phone and the shop tablet can be set differently:
 * **Offline is not signed out.** `ensureStaffSession()` treats a
   retryable auth error as a failed poll, not a sign-out. 30s without a
   successful poll shows 連線中斷，可能漏單.
+* **集點活動 is the exception: it's shop-wide, not per device** (see
+  "集點活動 switch" below). It asks for the Supabase `STAFF_PIN`.
 * The screen is held on with the Wake Lock API; if refused, a hint says
   to turn off auto-lock. A locked phone does NOT alert.
 
 ## Backend: Supabase
 
 Free-tier Supabase project already created (`lovebreakfastshop`,
-Asia-Pacific/Tokyo region). Nine tables as of this writing: `orders`,
+Asia-Pacific/Tokyo region). Ten tables as of this writing: `orders`,
 `feature_flags`, `members`, `favorites`, `stored_value_accounts`,
-`stored_value_transactions`, `stamp_redemptions`, `pickup_slots`, and
+`stored_value_transactions`, `stamp_redemptions`, `shop_settings`,
+`pickup_slots`, and
 `daily_order_counters`. **Most of the schema (columns/types/defaults)
 and RLS policies live in README.md — "Set up Supabase" (Step 6),
 "Feature flags," "Members + test-order flagging," "Stored Value,"
@@ -247,6 +250,10 @@ one read:**
   in `supabase/functions/` — see "Server-side identity verification"
   below.
 
+* `shop_settings`: one row of shop-wide settings, also **zero
+  policies**. The public learns only `stamps_enabled`, through the
+  `shop-settings` Edge Function — see "集點活動 switch" below.
+
 Two related SQL-level changes landed in the same cutover:
 `reserve_pickup_slot()`/`next_daily_order_number()` had `EXECUTE`
 revoked from `anon`/`authenticated`/`PUBLIC` (both are still callable
@@ -263,7 +270,7 @@ the now-`uuid` column.
 
 **All SQL for this project is hand-run, never applied automatically.**
 Every change lives as a numbered file in `supabase/sql/` (`00`
-through `07` as of this writing) — drafted here, reviewed in chat, then
+through `08` as of this writing) — drafted here, reviewed in chat, then
 run manually by the project owner in the Supabase SQL editor. See
 `supabase/sql/README.md` for what each file does and the safe run
 order.
@@ -303,7 +310,8 @@ someone else's identity being spoofed. Two shared helpers in
   surfaces to the client as `auth_unavailable` (LINE unreachable, not
   the token's fault), never treated the same as a genuinely bad token.
 * **`verifyStaffPin.ts`** — for the staff-initiated functions
-  (`topup-stored-value`, `get-stored-value-balance-staff`): staff have
+  (`topup-stored-value`, `get-stored-value-balance-staff`, and
+  changing `shop-settings`): staff have
   no LINE identity of their own, so these gate on the `STAFF_PIN`
   Edge Function secret instead, compared with a constant-time check
   (never `===`) so response timing can't leak the PIN a character at a
@@ -511,7 +519,8 @@ checkout dialog) now backs three real member-only features, not
 placeholders — the benefits card's three rows (`MEMBER_BENEFIT_CAPTIONS`
 in `app.js`) each name one of these and each is actually built:
 
-* **Weekday Stamp Card (集點)** — spend ≥ NT$85 on each of Mon–Thu
+* **Weekday Stamp Card (集點)** — *switched off by default; see
+  "集點活動 switch" below.* Spend ≥ NT$85 on each of Mon–Thu
   (Asia/Taipei) unlocks one free drink (capped NT$35), redeemable
   Friday only, once per member per week. See README's "Weekday Stamp
   Card" section and "Server-side identity verification" above.
@@ -522,6 +531,27 @@ in `app.js`) each name one of these and each is actually built:
   "我的最愛"/"常買推薦" row. Permissive RLS like `orders`/`members`
   (not the locked-down pattern above) since it isn't money — see
   README's "Favourites" section.
+
+### 集點活動 switch (`shop_settings.stamps_enabled`)
+
+The shop launched with ordering only, so the stamp card is OFF until
+staff turn on 集點活動 on the staff page. All stamp code stays in place.
+
+* **OFF, or the setting can't be read** (`_shared/shopSettings.ts`, 3s
+  limit): `place-order` computes no progress, snapshot or discount and
+  still takes the order; `get-stamp-progress` returns `enabled: false`.
+* **`redeem_stamp` while OFF → 409 `stamps_disabled`**, nothing saved.
+  The page then shows the full price before the customer can resubmit.
+  `sheetDiscountChanged()` in `app.js` covers every other change under an
+  open checkout sheet. Never charge a total the customer didn't see.
+* **ON counts only orders from `stamps_enabled_at`.** Each OFF → ON sets
+  a new time, so that week's earlier stamps are gone. ON when already ON
+  changes nothing.
+* **The customer page starts OFF** (`stampsEnabled = false`) and shows
+  stamps only once the server says ON, so nothing flashes.
+* **An order's `stamp_snapshot` is null when it was placed while OFF.**
+  The LINE card and receipt draw circles only when it exists; receipts
+  also need the switch to be ON now. A real 集點折抵 always shows.
 
 **Known gaps, not yet done:**
 
@@ -555,8 +585,8 @@ or LINE Touch NFC (fine to mention as a manual fallback option)
 (`SUPABASE\_URL`, `SUPABASE\_ANON\_KEY`) — `staff.js` and `app.js` both
 reference these directly
 * Don't add RLS policies to `stored_value_accounts`,
-`stored_value_transactions`, or `stamp_redemptions`, and don't write to
-them directly from client code — the zero-policy/service-role/Edge-
+`stored_value_transactions`, `stamp_redemptions`, or `shop_settings`, and
+don't write to them directly from client code — the zero-policy/service-role/Edge-
 Function pattern is what makes these safe to hold real money and
 redemption state; see "Server-side identity verification" above
 * Don't trust a client-supplied `user_id` inside a Stored Value/Stamp

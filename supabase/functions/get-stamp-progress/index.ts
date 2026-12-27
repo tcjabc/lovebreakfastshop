@@ -10,7 +10,11 @@
 // ways.
 //
 // Request:  POST { id_token }
-// Success:  200 { ok: true, days: [mon,tue,wed,thu], unlocked, redeemed, weekStart }
+// Success:  200 { ok: true, enabled: true, days: [mon,tue,wed,thu], unlocked, redeemed, weekStart }
+//           200 { ok: true, enabled: false, days: [false x4], unlocked: false, redeemed: false }
+//               when the shop-wide switch is OFF (or can't be read). The
+//               empty fields keep older open pages, which don't know
+//               `enabled`, from breaking.
 // Failure:  401 { ok: false, code: "auth_invalid", error }  (bad/expired/missing token)
 //           503 { ok: false, code: "auth_unavailable", error }  (LINE unreachable)
 //           500 { ok: false, code: "db_error"|"unknown", error }
@@ -20,6 +24,7 @@ import { verifyLineToken, LineTokenVerificationError } from "../_shared/verifyLi
 import { getServiceClient } from "../_shared/supabaseServiceClient.ts";
 import { corsHeaders } from "../_shared/cors.ts";
 import { computeStampProgress } from "../_shared/stampProgress.ts";
+import { loadStampSetting } from "../_shared/shopSettings.ts";
 
 function json(body: unknown, status: number) {
   return new Response(JSON.stringify(body), {
@@ -62,10 +67,18 @@ Deno.serve(async (req: Request) => {
 
   try {
     const supabase = getServiceClient();
-    const progress = await computeStampProgress(supabase, userId);
+    const stamps = await loadStampSetting(supabase);
+    if (!stamps.enabled || !stamps.since) {
+      return json(
+        { ok: true, enabled: false, days: [false, false, false, false], unlocked: false, redeemed: false },
+        200
+      );
+    }
+    const progress = await computeStampProgress(supabase, userId, stamps.since);
     return json(
       {
         ok: true,
+        enabled: true,
         days: progress.days,
         unlocked: progress.unlocked,
         redeemed: progress.redeemed,

@@ -788,10 +788,12 @@ function buildCustomerLabelModel(order, { withLogo = false } = {}) {
   }
 
   // 6-8. Weekday Stamp Card row, sandwiched between two dividers —
-  // members only. Guests collapse straight to a single divider ahead
+  // members only, and only when there is a stamp snapshot to show: it's
+  // null for an order placed while 集點活動 was off, and staff.js also
+  // blanks it while the switch is off now. Everyone else collapses straight to a single divider ahead
   // of the items section (same one divider guest receipts have always
   // had ahead of items — not zero, not two either side of a gap).
-  if (order.memberName) {
+  if (order.memberName && order.stampSnapshot) {
     lines.push({ text: divider, align: "left", bold: false, size: "normal" });
 
     // stampSnapshot.days/unlocked is computed server-side by the
@@ -816,7 +818,7 @@ function buildCustomerLabelModel(order, { withLogo = false } = {}) {
     // would still show unfilled here, since print.js has no per-day
     // running total to add to, only the stored snapshot plus this one
     // order's total.
-    const days = ((order.stampSnapshot && order.stampSnapshot.days) || [false, false, false, false]).slice();
+    const days = (order.stampSnapshot.days || [false, false, false, false]).slice();
     const weekday = taipeiNowWeekday(); // 0=Sun..6=Sat, Taipei, "now" at print time
     const todayIndex = weekday - 1; // Mon(1)->0 .. Thu(4)->3; Fri/Sat/Sun fall outside 0-3 and are left alone
     if (todayIndex >= 0 && todayIndex <= 3 && !days[todayIndex] && order.total >= STAMP_QUALIFYING_SPEND) {

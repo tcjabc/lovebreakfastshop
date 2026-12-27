@@ -23,10 +23,15 @@ export interface StampProgress {
   todayDayOfWeek: number; // 0=Sun .. 6=Sat, Taipei — Friday is 5
 }
 
+// `since`: when the stamp card was switched ON (loadStampSetting()).
+// Orders before it don't count, so spending while it was OFF never earns
+// a stamp. Callers must check the setting is enabled first.
 export async function computeStampProgress(
   supabase: SupabaseClient,
-  userId: string
+  userId: string,
+  since: string
 ): Promise<StampProgress> {
+  const sinceMs = Date.parse(since);
   const today = taipeiNow();
   const monday = taipeiWeekMonday(today);
   const weekStart = isoDateString(monday);
@@ -42,7 +47,7 @@ export async function computeStampProgress(
       .from("orders")
       .select("total")
       .eq("user_id", userId)
-      .gte("created_at", startUtc)
+      .gte("created_at", Date.parse(startUtc) >= sinceMs ? startUtc : since)
       .lt("created_at", endUtc);
     if (error) throw error;
 

@@ -462,6 +462,18 @@ each of Monday–Thursday (calendar day, **Asia/Taipei**, not UTC — see
 capped at NT$35 (a pricier drink like 拿鐵/美式咖啡 just costs the
 difference). One redemption per member per week.
 
+**Off by default.** Staff turn it on for the whole shop with **集點活動**
+on the staff page (staff PIN needed). While off, customers see nothing
+about stamps and orders are priced normally; past orders keep the
+discounts they had. Only orders placed after switching on count, so for a
+full first week, switch it on before Monday's first order. Switching off
+and on again starts the count over.
+
+Setup, in this order: run `supabase/sql/08_shop_settings.sql`, deploy the
+`shop-settings`, `get-stamp-progress` and `place-order` functions, then
+deploy the site. `shop-settings` uses the same `STAFF_PIN` secret as the
+top-up panel.
+
 ```sql
 create table if not exists stamp_redemptions (
   user_id text not null,
@@ -478,7 +490,7 @@ alter table stamp_redemptions enable row level security;
 -- same pattern as spend_stored_value()'s balance check.
 ```
 
-Two Edge Functions, both verifying the caller's LIFF ID token (same
+Besides `shop-settings` (the switch), two Edge Functions, both verifying the caller's LIFF ID token (same
 `_shared/verifyLineToken.ts` as Stored Value's customer-facing
 functions — no staff PIN involved, this is entirely customer-initiated)
 and sharing one `_shared/stampProgress.ts` helper so "is this week

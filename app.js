@@ -1075,6 +1075,10 @@ function renderPaymentMethodSection(amountDue) {
 // a line (✕, or a line place-order rejected) re-renders these WITHOUT
 // resetting the pickup slot the customer already chose. Closes the
 // sheet if the cart just became empty.
+// The stamp discount the sheet is showing right now (NT$). See
+// sheetDiscountChanged().
+let sheetStampDiscount = 0;
+
 async function renderSheetCart() {
   if (Object.keys(cart).length === 0) {
     closeSheet();
@@ -1121,9 +1125,24 @@ async function renderSheetCart() {
     discountRow.hidden = true;
   }
 
-  const amountDue = cartTotal() - (stampDiscount ? stampDiscount.discount : 0);
+  sheetStampDiscount = stampDiscount ? stampDiscount.discount : 0;
+  const amountDue = cartTotal() - sheetStampDiscount;
   document.getElementById("sheet-total").textContent = `NT$${amountDue}`;
   renderPaymentMethodSection(amountDue);
+}
+
+// The free-drink discount can appear or vanish while the sheet is open
+// (集點活動 switched on/off, midnight, logging in at checkout). If it no
+// longer matches what the customer is looking at, show the new total and
+// say so. Returns true if it changed, so submitOrder() can stop: nobody
+// is ever charged a total they didn't see.
+async function sheetDiscountChanged() {
+  if (document.getElementById("checkout-sheet").hidden) return false;
+  const current = computeStampDiscount();
+  if ((current ? current.discount : 0) === sheetStampDiscount) return false;
+  await renderSheetCart();
+  alert("集點優惠已變更，請確認金額及付款方式後再送出。");
+  return true;
 }
 
 async function openSheet() {
@@ -1282,13 +1301,15 @@ function buildOrderFlexMessage(saved, note, pickupTimeText, { withLogo = true } 
 
   // Member-only block — stamp progress + stored-value balance, both
   // omitted entirely for a guest order rather than showing empty/zero
-  // placeholders. Reads straight off `saved` (place-order's response,
+  // placeholders. No stamp_snapshot means the order was placed while
+  // 集點活動 was off: then only the balance shows. Reads straight off `saved` (place-order's response,
   // the same values written to the order row print.js's
   // receiptDataFor() reads) — one less way for the chat card and the
   // printed receipt to drift apart.
-  if (saved.member_name) {
-    const days = (saved.stamp_snapshot && saved.stamp_snapshot.days) || [false, false, false, false];
-    const unlocked = Boolean(saved.stamp_snapshot && saved.stamp_snapshot.unlocked);
+  const showStamps = Boolean(saved.member_name && saved.stamp_snapshot);
+  if (showStamps) {
+    const days = saved.stamp_snapshot.days || [false, false, false, false];
+    const unlocked = Boolean(saved.stamp_snapshot.unlocked);
     const dayLabels = ["一", "二", "三", "四"];
 
     // Five small rounded chips (cornerRadius = half of width/height
@@ -1350,16 +1371,16 @@ function buildOrderFlexMessage(saved, note, pickupTimeText, { withLogo = true } 
         contents: [...stampDots, fridayDot],
       }
     );
-
-    if (saved.balance_snapshot != null) {
-      bodyContents.push({
-        type: "text",
-        text: `儲值餘額 NT$${saved.balance_snapshot}`,
-        size: "xs",
-        color: "#8a6f63",
-        margin: "sm",
-      });
-    }
+  }
+  if (saved.member_name && saved.balance_snapshot != null) {
+    if (!showStamps) bodyContents.push({ type: "separator", margin: "md", color: "#fbdfda" });
+    bodyContents.push({
+      type: "text",
+      text: `儲值餘額 NT$${saved.balance_snapshot}`,
+      size: "xs",
+      color: "#8a6f63",
+      margin: showStamps ? "sm" : "md",
+    });
   }
 
   return {
@@ -1407,7 +1428,7 @@ function showMemberBadge(profile) {
   document.getElementById("member-name").textContent = profile.displayName || "";
   document.getElementById("member-badge").hidden = false;
   document.getElementById("member-pill").hidden = true;
-  document.getElementById("header-stamp-widget").hidden = false;
+  document.getElementById("header-stamp-widget").hidden = !stampsEnabled;
   document.getElementById("header-balance-widget").hidden = false;
 }
 
@@ -1510,8 +1531,8 @@ async function syncLoggedInProfile(profile) {
   await syncMemberRecord();
   showMemberBadge(profile);
   await loadMemberPicks();
-  await loadStampProgress();
   await loadStoredValueBalance();
+  await loadStampProgress();
 }
 
 // Refreshes this member's `members` row (display name, picture,
@@ -1689,6 +1710,31 @@ async function renderMemberPicksRow() {
 // the security-relevant unlocked/redeemed decision itself.
 // ------------------------------------------------------------
 
+// Shop-wide 集點活動 switch (shop-settings Edge Function; staff change it
+// on the staff page). Starts false and only turns true once the server
+// says so, so nothing about stamps can flash up while loading, and a
+// failed first read leaves them hidden. The server enforces it anyway.
+let stampsEnabled = false;
+let stampSettingReady = Promise.resolve();
+
+// A failed read keeps the last known state.
+async function loadStampSetting() {
+  const result = await callEdgeFunction("shop-settings", {});
+  if (result.ok && typeof result.stamps_enabled === "boolean") setStampsEnabled(result.stamps_enabled);
+  else console.warn("[Stamp] could not read shop-settings — keeping", stampsEnabled, result);
+}
+
+function setStampsEnabled(enabled) {
+  if (enabled === stampsEnabled) return;
+  stampsEnabled = enabled;
+  if (!enabled) stampProgress = null;
+  document.getElementById("header-stamp-widget").hidden = !(enabled && currentMember.userId);
+  renderAllBenefitRows();
+  refreshStampWidgetUI();
+  // Mid-submit, the place-order response decides what the customer is told.
+  if (!orderSubmitting) sheetDiscountChanged();
+}
+
 // Result of the one get-stamp-progress call made at login (see
 // loadStampProgress()) — { days:[mon,tue,wed,thu], unlocked, redeemed,
 // weekStart } or null (guest, not yet loaded, or the call failed).
@@ -1741,7 +1787,7 @@ function findDrinkForStampRedemption() {
 // actual security check.
 function stampRedemptionEligible() {
   return Boolean(
-    currentMember.userId && stampProgress && stampProgress.unlocked && !stampProgress.redeemed && isTaipeiFriday() &&
+    stampsEnabled && currentMember.userId && stampProgress && stampProgress.unlocked && !stampProgress.redeemed && isTaipeiFriday() &&
       !stampRedemptionBlocked
   );
 }
@@ -1782,10 +1828,13 @@ function computeStampDiscount() {
 // fetch hiccup on that very first load still just means no banner
 // shown, never a false unlock.
 async function loadStampProgress() {
+  await stampSettingReady;
+  if (!stampsEnabled) return;
   const idToken = currentIdToken();
   if (idToken) {
     const result = await callEdgeFunction("get-stamp-progress", { id_token: idToken });
-    if (result.ok) stampProgress = result;
+    if (result.ok && result.enabled === false) setStampsEnabled(false); // switched off since the page loaded
+    else if (result.ok) stampProgress = result;
     else console.error("[Stamp] get-stamp-progress failed — keeping last known progress", result);
   } else {
     console.warn("[Stamp] no usable LIFF ID token — keeping last known progress");
@@ -2127,15 +2176,17 @@ async function loginWithLine() {
 // other two rows) since a first-time member still needs to learn what
 // the header dots mean somewhere, just not via a second copy of the
 // graphic itself.
+// Shown only while 集點活動 is on (stampsEnabled).
+const STAMP_BENEFIT_CAPTION = "週一至週四單日消費滿NT$85，週五即可兌換一杯免費飲品！";
 const MEMBER_BENEFIT_CAPTIONS = [
-  "週一至週四單日消費滿NT$85，週五即可兌換一杯免費飲品！",
   "儲值餘額，結帳更快速，取餐無縫接軌。",
   "優先顯示最愛餐點，下次點餐更省時！",
 ];
 
 function renderBenefitRows(container) {
   container.innerHTML = "";
-  MEMBER_BENEFIT_CAPTIONS.forEach((caption) => {
+  const captions = stampsEnabled ? [STAMP_BENEFIT_CAPTION, ...MEMBER_BENEFIT_CAPTIONS] : MEMBER_BENEFIT_CAPTIONS;
+  captions.forEach((caption) => {
     const row = document.createElement("div");
     row.className = "benefit-row";
 
@@ -2151,6 +2202,11 @@ function renderBenefitRows(container) {
     row.appendChild(captionEl);
     container.appendChild(row);
   });
+}
+
+function renderAllBenefitRows() {
+  renderBenefitRows(document.getElementById("benefits-rows"));
+  renderBenefitRows(document.getElementById("checkout-benefits-rows"));
 }
 
 function openBenefitsCard() {
@@ -2229,6 +2285,8 @@ async function submitOrder() {
     alert("目前無可預約的取餐時段，請稍後再試");
     return;
   }
+
+  if (await sheetDiscountChanged()) return;
 
   // Cart keys in request order, so an error's `line` index (see
   // place-order's pricing errors) maps back to the cart line to remove.
@@ -2493,6 +2551,8 @@ function applyOrderResultToMemberWidgets(saved) {
       redeemed: Boolean((stampProgress && stampProgress.redeemed) || saved.stamp_discount > 0),
     };
     refreshStampWidgetUI();
+  } else if (saved.member_name) {
+    setStampsEnabled(false); // a member order without a snapshot: 集點活動 is off
   }
   if (saved.balance_snapshot != null) {
     currentHeaderBalance = saved.balance_snapshot;
@@ -2577,8 +2637,16 @@ async function handlePlaceOrderFailure(result, lineKeys) {
       return;
     }
 
+    // 集點活動 was switched off (or can't be checked) after this page
+    // showed the discount. Nothing was placed: show the full price first.
+    case "stamps_disabled":
+      setStampsEnabled(false);
+      await renderSheetCart();
+      alert(`集點活動目前未開放，將改以原價計算，請確認金額及付款方式後再送出。${ORDER_NOT_CHARGED}`);
+      return;
+
     case "guest_not_allowed":
-      alert(`使用儲值或集點需先登入LINE會員。${ORDER_NOT_CHARGED}`);
+      alert(`使用${stampsEnabled ? "儲值或集點" : "儲值"}需先登入LINE會員。${ORDER_NOT_CHARGED}`);
       openBenefitsCard();
       return;
 
@@ -2782,8 +2850,9 @@ function taipeiDateKey(now = Date.now()) {
 }
 
 async function refreshStampProgressIfMember(reason) {
-  if (!currentMember.userId) return;
   stampLastRefreshAt = Date.now();
+  stampSettingReady = loadStampSetting(); // staff may have switched 集點活動 meanwhile
+  if (!currentMember.userId) return;
   console.log(`[Stamp] refreshing progress (${reason})`);
   await loadStampProgress();
 }
@@ -2830,8 +2899,8 @@ async function init() {
   wireUpUI();
   renderMenu();
   updateCartBar(); // renderMenu() doesn't touch the cart bar itself — reflect a restored cart's count/total right away
-  renderBenefitRows(document.getElementById("benefits-rows"));
-  renderBenefitRows(document.getElementById("checkout-benefits-rows"));
+  renderAllBenefitRows();
+  stampSettingReady = loadStampSetting(); // not awaited: ordering never waits for it
 
   try {
     await liff.init({ liffId: LIFF_ID });

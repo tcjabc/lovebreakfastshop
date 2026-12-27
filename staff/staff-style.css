@@ -108,7 +108,8 @@ body {
   background: var(--clay-line);
 }
 
-.switch-btn[aria-checked="true"] .switch-state {
+.switch-btn[aria-checked="true"] .switch-state,
+.switch-state.on {
   background: var(--color-primary);
   color: white;
 }
@@ -685,6 +686,13 @@ body {
 .sv-error.generic {
   background: var(--amber-soft);
   color: var(--amber);
+}
+
+.stamp-panel-text {
+  margin: 0;
+  font-size: 15.5px;
+  line-height: 1.6;
+  white-space: pre-line;
 }
 
 .sv-success-message {

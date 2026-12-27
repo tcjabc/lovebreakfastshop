@@ -15,7 +15,7 @@
 <meta name="theme-color" content="#fbefe6" />
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;700;900&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="staff-style.css?v=20261227" />
+<link rel="stylesheet" href="staff-style.css?v=20261227-2" />
 </head>
 <body>
 
@@ -104,6 +104,9 @@
     <button id="print-switch" class="switch-btn" type="button" role="switch" aria-checked="false">收據列印 <span class="switch-state">關</span></button>
     <button id="alert-switch" class="switch-btn" type="button" role="switch" aria-checked="true">新訂單提示 <span class="switch-state">開</span></button>
     <button id="test-chime-btn" class="switch-btn" type="button">🔔 測試提示音</button>
+    <!-- Shop-wide (the shop-settings Edge Function), unlike the two
+         per-device switches above: asks for the PIN, see #stamp-panel. -->
+    <button id="stamp-switch" class="switch-btn" type="button" aria-haspopup="dialog">集點活動：<span id="stamp-switch-state" class="switch-state">…</span></button>
     <p id="print-backlog-hint" class="staff-hint" hidden></p>
     <p id="wake-lock-hint" class="staff-hint" hidden>此裝置無法保持螢幕開啟。請到手機設定把「自動鎖定」設為「永不」，螢幕關閉時收不到新訂單。</p>
   </div>
@@ -212,6 +215,22 @@
     </div>
   </section>
 
+  <!-- 集點活動 開/關 — PIN + confirm in one step. Text and button label
+       are filled in by openStampPanel() (staff.js). -->
+  <div id="stamp-backdrop" class="sheet-backdrop" hidden></div>
+  <section id="stamp-panel" class="checkout-sheet" hidden aria-label="集點活動">
+    <div class="sheet-handle"></div>
+    <div class="sv-panel-header">
+      <h2 id="stamp-panel-title"></h2>
+      <button id="stamp-close" type="button" aria-label="關閉">✕</button>
+    </div>
+    <p id="stamp-panel-text" class="stamp-panel-text"></p>
+    <label class="note-label" for="stamp-pin-input">員工PIN碼</label>
+    <input id="stamp-pin-input" class="note-input" type="password" inputmode="numeric" placeholder="PIN碼" autocomplete="off" />
+    <div id="stamp-error" class="sv-error" hidden></div>
+    <button id="stamp-submit" class="submit-btn" type="button"></button>
+  </section>
+
   <template id="order-card-template">
     <div class="order-card">
       <div class="order-card-top">
@@ -239,8 +258,8 @@
        without the logo. Must sit above staff.js. -->
   <template id="print-scripts">
     <script src="../receipt-logo.js?v=20260928"></script>
-    <script src="../print.js?v=20260929"></script>
+    <script src="../print.js?v=20261227"></script>
   </template>
-  <script src="staff.js?v=20261227"></script>
+  <script src="staff.js?v=20261227-2"></script>
 </body>
 </html>

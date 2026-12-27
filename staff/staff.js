@@ -414,6 +414,7 @@ function isSafeToReloadForUpdate() {
   if (refreshesInFlight > 0 || printJobsRunning() || autoPrintRunning) return false;
   if (alertsOn && Object.keys(unackedOrders).length > 0) return false; // a reload can re-lock audio mid-alert
   if (!document.getElementById("sv-panel").hidden) return false; // a top-up may be half-typed
+  if (!document.getElementById("stamp-panel").hidden) return false;
   if (!document.getElementById("staff-login").hidden) {
     const typed = document.getElementById("staff-login-email").value || document.getElementById("staff-login-password").value;
     if (typed) return false;
@@ -610,7 +611,7 @@ function receiptDataFor(order) {
     stampDiscount: order.stamp_discount,
     pickupSlot: order.pickup_slot,
     memberName: order.member_name,
-    stampSnapshot: order.stamp_snapshot,
+    stampSnapshot: stampsEnabled ? order.stamp_snapshot : null, // 集點活動 off (or unknown) → no circles; a real 集點折抵 line still prints
     balanceSnapshot: order.balance_snapshot,
   };
 }
@@ -1526,6 +1527,96 @@ async function submitTopup() {
   }
 }
 
+// ============================================================
+// 集點活動 開/關 — SHOP-WIDE (saved in shop_settings through the
+// shop-settings Edge Function), unlike the per-device switches. Changing
+// it takes the staff PIN; the panel says what will happen first.
+//
+// null = not known yet (or never readable). Receipts then leave the stamp
+// circles out, same as OFF. A failed re-read keeps the last known state.
+// ============================================================
+const STAMP_SETTING_REFRESH_MS = 60 * 1000;
+let stampsEnabled = null;
+let stampTarget = null; // what the open panel will set: true / false
+
+function applyStampSetting(result) {
+  if (result.ok && typeof result.stamps_enabled === "boolean") stampsEnabled = result.stamps_enabled;
+  const stateEl = document.getElementById("stamp-switch-state");
+  stateEl.textContent = stampsEnabled === null ? "無法讀取" : stampsEnabled ? "開" : "關";
+  stateEl.classList.toggle("on", stampsEnabled === true);
+  return Boolean(result.ok);
+}
+
+async function loadStampSetting() {
+  return applyStampSetting(await callStoredValueFunction("shop-settings", {}));
+}
+
+async function openStampPanel() {
+  const btn = document.getElementById("stamp-switch");
+  btn.disabled = true;
+  const fresh = await loadStampSetting(); // another device may have changed it
+  btn.disabled = false;
+  if (!fresh) {
+    alert("無法讀取集點活動設定，請檢查網路後再試。");
+    return;
+  }
+  stampTarget = !stampsEnabled;
+  document.getElementById("stamp-panel-title").textContent = stampTarget ? "開啟集點活動？" : "關閉集點活動？";
+  document.getElementById("stamp-panel-text").textContent = stampTarget
+    ? "全店立即生效，顧客會看到集點進度。\n只計算開啟後的訂單，本週開啟前的消費不算。"
+    : "全店立即生效，顧客看不到集點，也不能兌換免費飲品。\n再次開啟時會重新計算，本週已集的點數不會保留。";
+  document.getElementById("stamp-submit").textContent = stampTarget ? "確認開啟" : "確認關閉";
+  document.getElementById("stamp-pin-input").value = "";
+  document.getElementById("stamp-error").hidden = true;
+  document.getElementById("stamp-backdrop").hidden = false;
+  document.getElementById("stamp-panel").hidden = false;
+  document.getElementById("stamp-pin-input").focus();
+}
+
+function closeStampPanel() {
+  document.getElementById("stamp-pin-input").value = "";
+  document.getElementById("stamp-backdrop").hidden = true;
+  document.getElementById("stamp-panel").hidden = true;
+  maybeReloadForUpdate();
+}
+
+async function submitStampSetting() {
+  const errorEl = document.getElementById("stamp-error");
+  const showError = (kind, message) => {
+    errorEl.className = `sv-error ${kind}`;
+    errorEl.textContent = message;
+    errorEl.hidden = false;
+  };
+  errorEl.hidden = true;
+  const pin = document.getElementById("stamp-pin-input").value.trim();
+  if (!pin) return showError("generic", "請輸入PIN碼");
+
+  const btn = document.getElementById("stamp-submit");
+  if (btn.disabled) return;
+  btn.disabled = true;
+  const result = await callStoredValueFunction("shop-settings", { pin, stamps_enabled: stampTarget });
+  btn.disabled = false;
+  if (result.ok) {
+    applyStampSetting(result);
+    closeStampPanel();
+  } else if (result.code === "invalid_pin") {
+    showError("pin", "PIN碼錯誤");
+  } else {
+    showError("generic", "⚠️ 無法確認是否已變更，請關閉後查看目前狀態再試");
+  }
+}
+
+document.getElementById("stamp-switch").addEventListener("click", openStampPanel);
+document.getElementById("stamp-close").addEventListener("click", closeStampPanel);
+document.getElementById("stamp-backdrop").addEventListener("click", closeStampPanel);
+document.getElementById("stamp-submit").addEventListener("click", submitStampSetting);
+document.getElementById("stamp-pin-input").addEventListener("keydown", (e) => {
+  if (e.key === "Enter") submitStampSetting();
+});
+setInterval(() => {
+  if (pollTimer) loadStampSetting();
+}, STAMP_SETTING_REFRESH_MS);
+
 document.getElementById("stored-value-btn").addEventListener("click", openStoredValuePanel);
 document.getElementById("sv-close").addEventListener("click", closeStoredValuePanel);
 document.getElementById("sv-backdrop").addEventListener("click", closeStoredValuePanel);
@@ -1568,6 +1659,8 @@ staffClient.auth.onAuthStateChange((event) => {
 // stored, still-valid session → dashboard + polling; none → sign-in.
 // Polling only ever starts once signed in.
 loadShopInfo().then(async () => {
+  // Known before the first auto-print if possible, but never hold up the queue for it.
+  await Promise.race([loadStampSetting(), new Promise((resolve) => setTimeout(resolve, 3000))]);
   if (printingOn) await loadPrintScripts().catch((err) => console.error("[Print]", err)); // retried by the next print
   const { data, error } = await staffClient.auth.getSession();
   if (data.session || isOfflineAuthError(error)) {
