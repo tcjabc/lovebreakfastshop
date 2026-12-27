@@ -34,7 +34,8 @@
 //   401 auth_invalid          402 insufficient_funds
 //   409 menu_outdated / slot_full / already_redeemed / not_unlocked /
 //       stamps_disabled (redeem_stamp sent while the stamp card is
-//       switched off — refused, never silently charged at full price)
+//       switched off — refused, never silently charged at full price) /
+//       closed_day (staff closed that date; also sends closed_days)
 //   503 auth_unavailable (LINE unreachable)   500 server_error
 //
 // Secrets/env: MENU_URL (the live /menu.json); SUPABASE_URL and
@@ -45,9 +46,10 @@ import { verifyLineTokenClaims, LineTokenVerificationError } from "../_shared/ve
 import { getServiceClient } from "../_shared/supabaseServiceClient.ts";
 import { corsHeaders } from "../_shared/cors.ts";
 import { computeStampProgress, STAMP_QUALIFYING_SPEND } from "../_shared/stampProgress.ts";
-import { loadStampSetting } from "../_shared/shopSettings.ts";
+import { loadClosedDays, loadStampSetting } from "../_shared/shopSettings.ts";
 import { priceLines, toOrderItems, PricingError, type MenuData, type PricedLine } from "../_shared/pricing.ts";
 import { validatePickupSlot } from "../_shared/pickupSlot.ts";
+import { taipeiDateString } from "../_shared/taipeiWeek.ts";
 
 const FRIDAY = 5; // taipeiNow().dayOfWeek convention: 0=Sun..6=Sat
 const MENU_CACHE_MS = 60 * 1000;
@@ -293,6 +295,10 @@ Deno.serve(async (req: Request) => {
     // ---- 7. pickup slot ----
     const slot = validatePickupSlot(pickup_slot, menu.rules.pickup);
     if (!slot) return fail(400, "slot_invalid", "That pickup time isn't available");
+    const closedDays = await loadClosedDays(supabase);
+    if (closedDays?.includes(taipeiDateString(slot))) {
+      return fail(409, "closed_day", "The shop is closed that day", { closed_days: closedDays });
+    }
 
     // ---- 8. note ----
     const cleanedNote = cleanNote(note);

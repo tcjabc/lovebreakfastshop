@@ -184,8 +184,9 @@ phone and the shop tablet can be set differently:
 * **Offline is not signed out.** `ensureStaffSession()` treats a
   retryable auth error as a failed poll, not a sign-out. 30s without a
   successful poll shows 連線中斷，可能漏單.
-* **集點活動 is the exception: it's shop-wide, not per device** (see
-  "集點活動 switch" below). It asks for the Supabase `STAFF_PIN`.
+* **集點活動 and 接單設定 are the exceptions: shop-wide, not per device**
+  (see "集點活動 switch" and "Closed days" below). Both ask for the
+  Supabase `STAFF_PIN`.
 * The screen is held on with the Wake Lock API; if refused, a hint says
   to turn off auto-lock. A locked phone does NOT alert.
 
@@ -208,13 +209,29 @@ revive a refunded order.
 * `updateStatus()` only moves an order still in the status the card shows.
 * The customer isn't notified; staff contact them.
 
+## Closed days 休息日 (`closed_days`)
+
+Staff pick dates on a calendar (接單設定 on the staff page). Shop-wide,
+saved with the Supabase `STAFF_PIN` through `shop-settings`, up to a year
+ahead. One row per closed Taipei date; past dates simply stop mattering.
+
+* **`place-order` refuses a closed day** (409 `closed_day`, nothing saved),
+  so an old open page can't get round it. A retry of an order placed before
+  the day was closed still returns that order.
+* **If the dates can't be read, orders are still accepted.**
+* **Customer page:** closed days are never offered. With neither today nor
+  tomorrow available, the menu and cart stay but checkout doesn't open, and
+  the notice says when the shop is next open.
+* Only the changed dates are sent, so two devices can't undo each other.
+* Existing orders are never cancelled; the panel shows how many there are.
+
 ## Backend: Supabase
 
 Free-tier Supabase project already created (`lovebreakfastshop`,
-Asia-Pacific/Tokyo region). Ten tables as of this writing: `orders`,
+Asia-Pacific/Tokyo region). Eleven tables as of this writing: `orders`,
 `feature_flags`, `members`, `favorites`, `stored_value_accounts`,
 `stored_value_transactions`, `stamp_redemptions`, `shop_settings`,
-`pickup_slots`, and
+`closed_days`, `pickup_slots`, and
 `daily_order_counters`. **Most of the schema (columns/types/defaults)
 and RLS policies live in README.md — "Set up Supabase" (Step 6),
 "Feature flags," "Members + test-order flagging," "Stored Value,"
@@ -272,6 +289,8 @@ one read:**
 * `shop_settings`: one row of shop-wide settings, also **zero
   policies**. The public learns only `stamps_enabled`, through the
   `shop-settings` Edge Function — see "集點活動 switch" below.
+* `closed_days`: also **zero policies**; read and changed only through
+  `shop-settings` — see "Closed days" above.
 
 Two related SQL-level changes landed in the same cutover:
 `reserve_pickup_slot()`/`next_daily_order_number()` had `EXECUTE`
@@ -289,7 +308,7 @@ the now-`uuid` column.
 
 **All SQL for this project is hand-run, never applied automatically.**
 Every change lives as a numbered file in `supabase/sql/` (`00`
-through `09` as of this writing) — drafted here, reviewed in chat, then
+through `10` as of this writing) — drafted here, reviewed in chat, then
 run manually by the project owner in the Supabase SQL editor. See
 `supabase/sql/README.md` for what each file does and the safe run
 order.
@@ -604,7 +623,7 @@ or LINE Touch NFC (fine to mention as a manual fallback option)
 (`SUPABASE\_URL`, `SUPABASE\_ANON\_KEY`) — `staff.js` and `app.js` both
 reference these directly
 * Don't add RLS policies to `stored_value_accounts`,
-`stored_value_transactions`, `stamp_redemptions`, or `shop_settings`, and
+`stored_value_transactions`, `stamp_redemptions`, `shop_settings`, or `closed_days`, and
 don't write to them directly from client code — the zero-policy/service-role/Edge-
 Function pattern is what makes these safe to hold real money and
 redemption state; see "Server-side identity verification" above

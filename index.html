@@ -15,7 +15,7 @@
 <meta name="theme-color" content="#fbefe6" />
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;700;900&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="style.css?v=20260928-4" />
+<link rel="stylesheet" href="style.css?v=20261227" />
 </head>
 <body>
 
@@ -120,6 +120,9 @@
     </div>
   </header>
 
+  <!-- 休息日 — see renderClosedNotice() in app.js. -->
+  <div id="closed-notice" class="notice-banner closed-notice" role="status" hidden></div>
+
   <div class="search-bar">
     <input id="search-input" type="search" class="search-input" placeholder="搜尋餐點" autocomplete="off" />
   </div>
@@ -159,7 +162,7 @@
       <span id="cart-count">0 件</span>
       <span id="cart-total">NT$0</span>
     </span>
-    <span class="cart-cta">查看訂單</span>
+    <span id="cart-cta" class="cart-cta">查看訂單</span>
   </button>
 
   <!-- Checkout sheet -->
@@ -174,7 +177,7 @@
          (Asia/Taipei). Purely informational — adding a 飲品 to the cart
          (as a normal item, no special UI) is what actually triggers the
          discount row below and the real redemption at submit time. -->
-    <div id="stamp-banner" class="stamp-banner" hidden>🎉 本週免費飲品已解鎖，加入一杯飲品即可折抵</div>
+    <div id="stamp-banner" class="notice-banner" hidden>🎉 本週免費飲品已解鎖，加入一杯飲品即可折抵</div>
 
     <div id="sheet-items" class="sheet-items"></div>
 
@@ -360,6 +363,6 @@
   <script src="https://static.line-scdn.net/liff/edge/2/sdk.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.117.2/dist/umd/supabase.js"></script>
   <script src="supabase-config.js?v=20260928-2"></script>
-  <script src="app.js?v=20261227-3"></script>
+  <script src="app.js?v=20261227-4"></script>
 </body>
 </html>

@@ -233,6 +233,12 @@ nothing further to configure. `staff/index.html`'s dashboard keeps
 auto-print, showing them instead in their own "🧪 測試訂單" section
 so they're still checkable by hand.
 
+### Closed days
+
+Run `supabase/sql/10_closed_days.sql`, then deploy `shop-settings`,
+`place-order` and `get-stamp-progress`, then the site. Staff then set
+closed dates with 接單設定 on the staff page (same PIN as 會員儲值).
+
 ### Cancelling and no-shows
 
 Run `supabase/sql/09_close_order.sql`, then deploy `close-order` (keep JWT

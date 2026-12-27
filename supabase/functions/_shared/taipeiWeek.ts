@@ -66,3 +66,8 @@ export function isoDateString(date: CalendarDate): string {
   const dd = String(date.day).padStart(2, "0");
   return `${date.year}-${mm}-${dd}`;
 }
+
+// "YYYY-MM-DD", the Taipei date an instant falls on.
+export function taipeiDateString(instant: Date): string {
+  return new Date(instant.getTime() + TAIPEI_OFFSET_MS).toISOString().slice(0, 10);
+}

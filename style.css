@@ -770,9 +770,9 @@ body {
   padding: 4px;
 }
 
-/* Weekday Stamp Card checkout banner — see #stamp-banner in index.html
-   and openSheet()/stampRedemptionEligible() in app.js. */
-.stamp-banner {
+/* Red notice strip: the Weekday Stamp Card checkout banner
+   (#stamp-banner) and the 休息日 notice (#closed-notice). */
+.notice-banner {
   background: rgba(224, 19, 43, 0.1);
   color: var(--color-primary);
   font-weight: 700;
@@ -781,6 +781,10 @@ body {
   padding: 10px 12px;
   border-radius: 10px;
   margin-bottom: 12px;
+}
+
+.closed-notice {
+  margin: 0 16px 8px;
 }
 
 /* Live discount preview once a qualifying 飲品 is actually in the cart

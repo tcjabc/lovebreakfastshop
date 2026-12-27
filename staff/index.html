@@ -15,7 +15,7 @@
 <meta name="theme-color" content="#fbefe6" />
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;700;900&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="staff-style.css?v=20261227-3" />
+<link rel="stylesheet" href="staff-style.css?v=20261227-4" />
 </head>
 <body>
 
@@ -107,6 +107,8 @@
     <!-- Shop-wide (the shop-settings Edge Function), unlike the two
          per-device switches above: asks for the PIN, see #stamp-panel. -->
     <button id="stamp-switch" class="switch-btn" type="button" aria-haspopup="dialog">集點活動：<span id="stamp-switch-state" class="switch-state">…</span></button>
+    <!-- Shop-wide too: 休息日, see #days-panel. -->
+    <button id="days-switch" class="switch-btn" type="button" aria-haspopup="dialog">接單設定：<span id="days-switch-state" class="switch-state">…</span></button>
     <p id="print-backlog-hint" class="staff-hint" hidden></p>
     <p id="wake-lock-hint" class="staff-hint" hidden>此裝置無法保持螢幕開啟。請到手機設定把「自動鎖定」設為「永不」，螢幕關閉時收不到新訂單。</p>
   </div>
@@ -231,6 +233,34 @@
     <button id="stamp-submit" class="submit-btn" type="button"></button>
   </section>
 
+  <!-- 休息日 — tap dates, then save with the PIN. The calendar is drawn by
+       renderDaysPanel() (staff.js). -->
+  <div id="days-backdrop" class="sheet-backdrop" hidden></div>
+  <section id="days-panel" class="checkout-sheet" hidden aria-label="接單設定">
+    <div class="sheet-handle"></div>
+    <div class="sv-panel-header">
+      <h2>接單設定</h2>
+      <button id="days-close" type="button" aria-label="關閉">✕</button>
+    </div>
+    <p class="stamp-panel-text">點選休息的日期，再按儲存。紅色為休息日。</p>
+    <div class="days-quick">
+      <button id="days-today" class="switch-btn" type="button"></button>
+      <button id="days-tomorrow" class="switch-btn" type="button"></button>
+    </div>
+    <div class="days-month">
+      <button id="days-prev" class="switch-btn" type="button" aria-label="上個月">‹</button>
+      <span id="days-month-title" class="days-month-title" aria-live="polite"></span>
+      <button id="days-next" class="switch-btn" type="button" aria-label="下個月">›</button>
+    </div>
+    <div class="days-grid days-weekdays" aria-hidden="true"><span>日</span><span>一</span><span>二</span><span>三</span><span>四</span><span>五</span><span>六</span></div>
+    <div id="days-grid" class="days-grid"></div>
+    <p id="days-summary" class="stamp-panel-text days-summary"></p>
+    <label class="note-label" for="days-pin">員工PIN碼</label>
+    <input id="days-pin" class="note-input" type="password" inputmode="numeric" placeholder="PIN碼" autocomplete="off" />
+    <div id="days-error" class="sv-error" hidden></div>
+    <button id="days-submit" class="submit-btn" type="button">儲存</button>
+  </section>
+
   <!-- 取消訂單 / 未取餐 — confirm, plus the PIN when stored value will be
        refunded. Filled in by openClosePanel() (staff.js). -->
   <div id="close-order-backdrop" class="sheet-backdrop" hidden></div>
@@ -279,6 +309,6 @@
     <script src="../receipt-logo.js?v=20260928"></script>
     <script src="../print.js?v=20261227"></script>
   </template>
-  <script src="staff.js?v=20261227-3"></script>
+  <script src="staff.js?v=20261227-4"></script>
 </body>
 </html>

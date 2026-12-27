@@ -1,13 +1,18 @@
 // ============================================================
 // shopSettings — reads the single shop_settings row
-// (supabase/sql/08_shop_settings.sql).
+// (supabase/sql/08_shop_settings.sql) and the closed days
+// (supabase/sql/10_closed_days.sql).
 //
 // loadStampSetting() NEVER throws and never waits long: if the setting
 // can't be read, the stamp card counts as OFF. Rewards must never be the
 // reason an order fails.
+//
+// loadClosedDays() doesn't throw either: null means "couldn't read them",
+// and callers then keep taking orders.
 // ============================================================
 
 import type { SupabaseClient } from "npm:@supabase/supabase-js@2";
+import { isoDateString, taipeiNow } from "./taipeiWeek.ts";
 
 const SETTINGS_TIMEOUT_MS = 3000;
 
@@ -38,4 +43,21 @@ export async function loadStampSetting(supabase: SupabaseClient): Promise<StampS
     console.error("[shopSettings] could not read shop_settings — treating the stamp card as OFF", err);
   }
   return { enabled: false, since: null };
+}
+
+/** Closed Taipei dates from today on ("YYYY-MM-DD", in order), or null if they can't be read. */
+export async function loadClosedDays(supabase: SupabaseClient): Promise<string[] | null> {
+  try {
+    const { data, error } = await supabase
+      .from("closed_days")
+      .select("day")
+      .gte("day", isoDateString(taipeiNow()))
+      .order("day", { ascending: true })
+      .abortSignal(AbortSignal.timeout(SETTINGS_TIMEOUT_MS));
+    if (error) throw error;
+    return (data ?? []).map((row: { day: string }) => row.day);
+  } catch (err) {
+    console.error("[shopSettings] could not read closed_days — treating every day as open", err);
+    return null;
+  }
 }

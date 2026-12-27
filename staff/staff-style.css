@@ -708,6 +708,75 @@ body {
   white-space: pre-line;
 }
 
+/* 休息日 calendar (#days-panel) */
+.days-quick,
+.days-month {
+  display: flex;
+  gap: 10px;
+  margin-top: 12px;
+}
+
+.days-quick .switch-btn {
+  flex: 1;
+}
+
+.days-month {
+  align-items: center;
+  justify-content: space-between;
+}
+
+.days-month .switch-btn {
+  min-width: var(--tap-target);
+}
+
+.days-month-title {
+  font-weight: 900;
+}
+
+.days-grid {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 4px;
+  margin-top: 8px;
+}
+
+.days-weekdays {
+  font-size: 13.5px;
+  text-align: center;
+}
+
+.day-btn {
+  min-height: var(--tap-target);
+  padding: 0;
+  border: 1.5px solid var(--clay-line);
+  border-radius: 10px;
+  background: white;
+  color: var(--color-text);
+  font-family: inherit;
+  font-size: 15.5px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.day-btn.today {
+  border-color: var(--color-text);
+}
+
+.day-btn[aria-pressed="true"] {
+  border-color: var(--color-primary);
+  background: var(--color-primary);
+  color: white;
+}
+
+.day-btn:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+.days-summary {
+  margin-top: 12px;
+}
+
 .sv-success-message {
   font-size: 15.5px;
   line-height: 1.6;

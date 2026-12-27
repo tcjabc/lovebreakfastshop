@@ -416,6 +416,7 @@ function isSafeToReloadForUpdate() {
   if (!document.getElementById("sv-panel").hidden) return false; // a top-up may be half-typed
   if (!document.getElementById("stamp-panel").hidden) return false;
   if (!document.getElementById("close-order-panel").hidden) return false;
+  if (!document.getElementById("days-panel").hidden) return false;
   if (!document.getElementById("staff-login").hidden) {
     const typed = document.getElementById("staff-login-email").value || document.getElementById("staff-login-password").value;
     if (typed) return false;
@@ -1689,7 +1690,9 @@ function applyStampSetting(result) {
 }
 
 async function loadStampSetting() {
-  return applyStampSetting(await callStoredValueFunction("shop-settings", {}));
+  const result = await callStoredValueFunction("shop-settings", {});
+  applyClosedDays(result);
+  return applyStampSetting(result);
 }
 
 async function openStampPanel() {
@@ -1739,6 +1742,7 @@ async function submitStampSetting() {
   btn.disabled = false;
   if (result.ok) {
     applyStampSetting(result);
+    applyClosedDays(result);
     closeStampPanel();
   } else if (result.code === "invalid_pin") {
     showError("pin", "PIN碼錯誤");
@@ -1746,6 +1750,202 @@ async function submitStampSetting() {
     showError("generic", "⚠️ 無法確認是否已變更，請關閉後查看目前狀態再試");
   }
 }
+
+// ============================================================
+// 休息日 — SHOP-WIDE closed dates (closed_days, through shop-settings).
+// Customers can't pick them and place-order refuses them. Existing orders
+// stay; the panel says how many there are. Dates are Taipei "YYYY-MM-DD".
+// ============================================================
+const DAYS_AHEAD_LIMIT = 366; // same as shop-settings' MAX_DAYS_AHEAD
+let closedDays = null; // saved dates from today on; null = not known yet
+let daysDraft = null; // Set of closed dates while the panel is open
+let daysSaved = null; // what daysDraft started from
+let daysMonth = null; // { year, month } on screen, month 0–11
+let daysOrderCounts = {}; // date → open real orders to collect that day
+
+function dayKey(dayNumber) {
+  return new Date(dayNumber * 86400000).toISOString().slice(0, 10);
+}
+
+function todayKey(offset = 0) {
+  return dayKey(taipeiDayNumber(Date.now()) + offset);
+}
+
+// "2027-01-03" → "1/3 (日)"
+function formatDayKey(key) {
+  const d = new Date(`${key}T00:00:00Z`);
+  return `${d.getUTCMonth() + 1}/${d.getUTCDate()} (${WEEKDAY_LABELS[d.getUTCDay()]})`;
+}
+
+// A failed read keeps the last known dates.
+function applyClosedDays(result) {
+  if (result.ok && Array.isArray(result.closed_days)) closedDays = result.closed_days;
+  const stateEl = document.getElementById("days-switch-state");
+  const today = Boolean(closedDays && closedDays.includes(todayKey()));
+  const tomorrow = Boolean(closedDays && closedDays.includes(todayKey(1)));
+  stateEl.textContent =
+    closedDays === null ? "無法讀取" : today && tomorrow ? "今明休息" : today ? "今天休息" : tomorrow ? "明天休息" : "正常接單";
+  stateEl.classList.toggle("on", today || tomorrow);
+  return Boolean(result.ok && Array.isArray(result.closed_days));
+}
+
+async function openDaysPanel() {
+  const btn = document.getElementById("days-switch");
+  btn.disabled = true;
+  const [result, orders] = await Promise.all([callStoredValueFunction("shop-settings", {}), fetchOrders()]);
+  btn.disabled = false;
+  applyStampSetting(result);
+  if (!applyClosedDays(result)) {
+    alert("無法讀取接單設定，請檢查網路後再試。");
+    return;
+  }
+  daysOrderCounts = {};
+  for (const order of orders || []) {
+    if (order.is_test || !order.pickup_slot) continue;
+    const key = dayKey(taipeiDayNumber(order.pickup_slot));
+    daysOrderCounts[key] = (daysOrderCounts[key] || 0) + 1;
+  }
+  daysSaved = new Set(closedDays);
+  daysDraft = new Set(closedDays);
+  const now = toTaipei(Date.now());
+  daysMonth = { year: now.getUTCFullYear(), month: now.getUTCMonth() };
+  document.getElementById("days-pin").value = "";
+  document.getElementById("days-error").hidden = true;
+  renderDaysPanel();
+  document.getElementById("days-backdrop").hidden = false;
+  document.getElementById("days-panel").hidden = false;
+}
+
+// Unsaved changes. Dates that have passed since the panel opened are left out.
+function daysChanges() {
+  const today = todayKey();
+  return {
+    close: [...daysDraft].filter((d) => d >= today && !daysSaved.has(d)).sort(),
+    open: [...daysSaved].filter((d) => d >= today && !daysDraft.has(d)).sort(),
+  };
+}
+
+function toggleDay(key) {
+  if (daysSaving) return;
+  if (daysDraft.has(key)) daysDraft.delete(key);
+  else daysDraft.add(key);
+  document.getElementById("days-error").hidden = true;
+  renderDaysPanel();
+}
+
+function renderDaysPanel() {
+  const today = todayKey();
+  const last = todayKey(DAYS_AHEAD_LIMIT);
+
+  for (const [id, key, name] of [["days-today", today, "今天"], ["days-tomorrow", todayKey(1), "明天"]]) {
+    document.getElementById(id).textContent = daysDraft.has(key) ? `${name}恢復接單` : `${name}不接單`;
+  }
+
+  const { year, month } = daysMonth;
+  const monthKey = (y, m) => new Date(Date.UTC(y, m, 1)).toISOString().slice(0, 7);
+  document.getElementById("days-month-title").textContent = `${year}年${month + 1}月`;
+  document.getElementById("days-prev").disabled = monthKey(year, month) <= today.slice(0, 7);
+  document.getElementById("days-next").disabled = monthKey(year, month) >= last.slice(0, 7);
+
+  const grid = document.getElementById("days-grid");
+  const focused = document.activeElement && document.activeElement.dataset.day; // the buttons are rebuilt below
+  grid.innerHTML = "";
+  const daysInMonth = new Date(Date.UTC(year, month + 1, 0)).getUTCDate();
+  for (let day = 1; day <= daysInMonth; day++) {
+    const date = new Date(Date.UTC(year, month, day));
+    const key = date.toISOString().slice(0, 10);
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = `day-btn${key === today ? " today" : ""}`;
+    btn.dataset.day = key;
+    btn.textContent = day;
+    if (day === 1) btn.style.gridColumnStart = date.getUTCDay() + 1;
+    btn.disabled = key < today || key > last;
+    btn.setAttribute("aria-label", formatDayKey(key));
+    btn.setAttribute("aria-pressed", String(daysDraft.has(key)));
+    btn.addEventListener("click", () => toggleDay(key));
+    grid.appendChild(btn);
+    if (key === focused) btn.focus({ preventScroll: true });
+  }
+
+  const { close, open } = daysChanges();
+  const lines = [];
+  if (close.length) lines.push(`新增休息：${close.map(formatDayKey).join("、")}`);
+  if (open.length) lines.push(`恢復接單：${open.map(formatDayKey).join("、")}`);
+  for (const key of [...daysDraft].sort()) {
+    if (key >= today && daysOrderCounts[key]) {
+      lines.push(`⚠️ ${formatDayKey(key)} 已有 ${daysOrderCounts[key]} 筆訂單，不會自動取消，請自行處理。`);
+    }
+  }
+  if (!lines.length) {
+    const upcoming = [...daysSaved].filter((d) => d >= today).sort();
+    lines.push(upcoming.length ? `已設定休息：${upcoming.map(formatDayKey).join("、")}` : "目前沒有設定休息日。");
+  }
+  document.getElementById("days-summary").textContent = lines.join("\n");
+  document.getElementById("days-submit").disabled = !close.length && !open.length;
+}
+
+function hideDaysPanel() {
+  document.getElementById("days-pin").value = "";
+  document.getElementById("days-backdrop").hidden = true;
+  document.getElementById("days-panel").hidden = true;
+  maybeReloadForUpdate();
+}
+
+function dismissDaysPanel() {
+  const { close, open } = daysChanges();
+  if ((close.length || open.length) && !confirm("變更尚未儲存，確定要離開嗎？")) return;
+  hideDaysPanel();
+}
+
+let daysSaving = false;
+async function submitDays() {
+  const errorEl = document.getElementById("days-error");
+  const showError = (kind, message) => {
+    errorEl.className = `sv-error ${kind}`;
+    errorEl.textContent = message;
+    errorEl.hidden = false;
+  };
+  if (daysSaving) return;
+  errorEl.hidden = true;
+  const { close, open } = daysChanges();
+  if (!close.length && !open.length) return;
+  const pin = document.getElementById("days-pin").value.trim();
+  if (!pin) return showError("generic", "請輸入PIN碼");
+
+  daysSaving = true;
+  const btn = document.getElementById("days-submit");
+  btn.disabled = true;
+  const result = await callStoredValueFunction("shop-settings", { pin, close_days: close, open_days: open });
+  daysSaving = false;
+  btn.disabled = false;
+  if (result.ok) {
+    applyClosedDays(result);
+    hideDaysPanel();
+  } else if (result.code === "invalid_pin") {
+    showError("pin", "PIN碼錯誤");
+  } else {
+    showError("generic", "⚠️ 無法確認是否已儲存，請再按一次儲存"); // repeating it is safe
+  }
+}
+
+function moveDaysMonth(step) {
+  const d = new Date(Date.UTC(daysMonth.year, daysMonth.month + step, 1));
+  daysMonth = { year: d.getUTCFullYear(), month: d.getUTCMonth() };
+  renderDaysPanel();
+}
+
+document.getElementById("days-switch").addEventListener("click", openDaysPanel);
+document.getElementById("days-close").addEventListener("click", dismissDaysPanel);
+document.getElementById("days-backdrop").addEventListener("click", dismissDaysPanel);
+document.getElementById("days-today").addEventListener("click", () => toggleDay(todayKey()));
+document.getElementById("days-tomorrow").addEventListener("click", () => toggleDay(todayKey(1)));
+document.getElementById("days-prev").addEventListener("click", () => moveDaysMonth(-1));
+document.getElementById("days-next").addEventListener("click", () => moveDaysMonth(1));
+document.getElementById("days-submit").addEventListener("click", submitDays);
+document.getElementById("days-pin").addEventListener("keydown", (e) => {
+  if (e.key === "Enter") submitDays();
+});
 
 document.getElementById("close-order-dismiss").addEventListener("click", dismissClosePanel);
 document.getElementById("close-order-backdrop").addEventListener("click", dismissClosePanel);
