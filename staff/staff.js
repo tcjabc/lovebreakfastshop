@@ -33,6 +33,7 @@ let pollTimer = null;
 function showLogin(message) {
   stopPolling();
   clearOrderColumns(); // don't leave order data on screen once signed out
+  releaseWakeLock();
   document.getElementById("staff-dashboard").hidden = true;
   const msgEl = document.getElementById("staff-login-message");
   msgEl.textContent = message || "";
@@ -45,12 +46,14 @@ function showLogin(message) {
 function showDashboard() {
   document.getElementById("staff-login").hidden = true;
   document.getElementById("staff-dashboard").hidden = false;
+  requestWakeLock();
 }
 
 function startPolling() {
   stopPolling();
-  refresh();
+  lastPollOkAt = Date.now(); // the 30s "no successful poll" clock starts now
   pollTimer = setInterval(refresh, POLL_INTERVAL_MS);
+  refresh();
 }
 
 function stopPolling() {
@@ -59,10 +62,14 @@ function stopPolling() {
 }
 
 function clearOrderColumns() {
-  ["col-pending", "col-preparing", "col-ready", "col-test"].forEach((id) => {
-    document.getElementById(id).innerHTML = "";
+  ["col-pending", "col-preparing", "col-ready", "col-later", "col-test"].forEach((id) => {
+    document.getElementById(id).replaceChildren();
   });
+  document.getElementById("later-orders-section").hidden = true;
   document.getElementById("test-orders-section").hidden = true;
+  latestOrders = null;
+  lastRenderKey = null;
+  renderNewOrderBanner();
 }
 
 // Checked before every poll and every write. RLS denials are SILENT
@@ -70,8 +77,22 @@ function clearOrderColumns() {
 // so without this an expired session would look like an empty queue.
 // getSession() refreshes an expired access token itself; if that fails
 // the session comes back null. Returns true if it's safe to proceed.
+//
+// OFFLINE IS NOT SIGNED OUT: with an expired token and no network the
+// refresh fails with a retryable error, and supabase-js KEEPS the stored
+// session. Showing the sign-in screen then would stop polling for good on
+// a phone that merely lost signal, so that case just returns false (a
+// failed poll — the 連線中斷 banner covers it) and the next poll retries.
+function isOfflineAuthError(error) {
+  return Boolean(error) && error.name === "AuthRetryableFetchError";
+}
+
 async function ensureStaffSession() {
   const { data, error } = await staffClient.auth.getSession();
+  if (isOfflineAuthError(error)) {
+    console.warn("[StaffAuth] can't refresh the session right now (offline?) — will retry", error);
+    return false;
+  }
   if (error || !data.session) {
     if (error) console.error("[StaffAuth] session check failed", error);
     showLogin("登入已失效，請重新登入。");
@@ -158,6 +179,143 @@ async function loadShopInfo() {
   } catch (err) {
     console.error("[Menu] failed to load menu.json", err);
     nameEl.textContent = "菜單載入失敗，請重新整理";
+  }
+}
+
+// ============================================================
+// PER-DEVICE SETTINGS (localStorage — never the database)
+//
+//   lb-staff-print  { on, since }  收據列印. Default OFF: a phone with no
+//                   printer. `since` is the created_at of the newest order
+//                   that existed at switch-on; only later orders auto-print.
+//   lb-staff-alert  { on }         新訂單提示. Default ON.
+//   lb-staff-seen   { seen, unacked, chimeOwed, lastChimeAt } — see NEW-ORDER ALERT.
+// ============================================================
+const PRINT_SETTING_KEY = "lb-staff-print";
+const ALERT_SETTING_KEY = "lb-staff-alert";
+const SEEN_ORDERS_KEY = "lb-staff-seen";
+
+function loadSetting(key) {
+  try {
+    const value = JSON.parse(localStorage.getItem(key));
+    return value && typeof value === "object" ? value : null;
+  } catch {
+    return null;
+  }
+}
+
+function saveSetting(key, value) {
+  try {
+    localStorage.setItem(key, JSON.stringify(value));
+  } catch (err) {
+    console.error(`[Settings] could not save ${key}`, err);
+  }
+}
+
+function renderSwitch(id, on) {
+  const btn = document.getElementById(id);
+  btn.setAttribute("aria-checked", String(on));
+  btn.querySelector(".switch-state").textContent = on ? "開" : "關";
+}
+
+// ------------------------------------------------------------
+// 收據列印 開/關
+//
+// OFF means this device never touches printing at all: no auto-print, no
+// print buttons/banners/⚠️, no orders.printed writes — and print.js is not
+// even loaded, because it reaches for navigator.usb as soon as it runs.
+// ------------------------------------------------------------
+const savedPrint = loadSetting(PRINT_SETTING_KEY);
+let printingOn = Boolean(savedPrint && savedPrint.on === true && Number.isFinite(Date.parse(savedPrint.since)));
+let printSince = printingOn ? savedPrint.since : null;
+let printingStopRequested = false; // switched off while a job is running: finish that job, start no more
+
+// The <script> tags (with their ?v=) live in #print-scripts, an inert
+// <template> in index.html. Loads them once, in order; a failure can be
+// retried by the next print.
+let printScriptsPromise = null;
+function loadPrintScripts() {
+  if (window.ThermalPrinter) return Promise.resolve();
+  if (!printScriptsPromise) {
+    const sources = [...document.getElementById("print-scripts").content.querySelectorAll("script")].map((el) =>
+      el.getAttribute("src")
+    );
+    printScriptsPromise = (async () => {
+      for (const src of sources) {
+        await new Promise((resolve) => {
+          const el = document.createElement("script");
+          el.src = src;
+          el.onload = resolve;
+          el.onerror = resolve; // receipt-logo.js is optional; a missing print.js is caught below
+          document.body.appendChild(el);
+        });
+      }
+      if (!window.ThermalPrinter) throw new Error("print.js failed to load");
+    })();
+    printScriptsPromise.catch(() => {
+      printScriptsPromise = null;
+    });
+  }
+  return printScriptsPromise;
+}
+
+function renderPrintSetting() {
+  renderSwitch("print-switch", printingOn);
+  document.getElementById("connect-printer-btn").hidden = !printingOn;
+  document.getElementById("test-label-btn").hidden = !printingOn;
+  document.getElementById("autoprint-paused-banner").hidden = !(printingOn && autoPrintPaused);
+  document.getElementById("autoprint-halted-banner").hidden = !(printingOn && autoPrintHalted);
+  if (!printingOn) {
+    closePreview();
+    document.getElementById("print-backlog-hint").hidden = true;
+  }
+}
+
+// The cut-off is the newest existing order's own created_at (server
+// clock), not this device's clock, which may be minutes off.
+async function switchPrintingOn() {
+  if (!(await ensureStaffSession())) throw new Error("no session");
+  const { data, error } = await staffClient
+    .from("orders")
+    .select("created_at")
+    .order("created_at", { ascending: false })
+    .limit(1);
+  if (error) throw error;
+  await loadPrintScripts();
+  printSince = data.length > 0 ? data[0].created_at : new Date(0).toISOString();
+  printingOn = true;
+  saveSetting(PRINT_SETTING_KEY, { on: true, since: printSince });
+}
+
+async function switchPrintingOff() {
+  printingStopRequested = true;
+  try {
+    // A job already at the printer finishes (and is marked printed) first.
+    while (printJobsRunning() || autoPrintRunning) await new Promise((resolve) => setTimeout(resolve, 200));
+    printingOn = false;
+    printSince = null;
+    autoPrintCandidates = [];
+    autoPrintPaused = false;
+    printFailed.clear();
+    saveSetting(PRINT_SETTING_KEY, { on: false });
+  } finally {
+    printingStopRequested = false;
+  }
+}
+
+async function handlePrintSwitch() {
+  const btn = document.getElementById("print-switch");
+  btn.disabled = true;
+  try {
+    if (printingOn) await switchPrintingOff();
+    else await switchPrintingOn();
+  } catch (err) {
+    console.error("[Print] could not change the 收據列印 switch", err);
+    alert("無法開啟收據列印，請檢查網路後再試。");
+  } finally {
+    btn.disabled = false;
+    renderPrintSetting();
+    refresh();
   }
 }
 
@@ -254,6 +412,7 @@ async function checkForAppUpdate() {
 
 function isSafeToReloadForUpdate() {
   if (refreshesInFlight > 0 || printJobsRunning() || autoPrintRunning) return false;
+  if (alertsOn && Object.keys(unackedOrders).length > 0) return false; // a reload can re-lock audio mid-alert
   if (!document.getElementById("sv-panel").hidden) return false; // a top-up may be half-typed
   if (!document.getElementById("staff-login").hidden) {
     const typed = document.getElementById("staff-login-email").value || document.getElementById("staff-login-password").value;
@@ -269,12 +428,19 @@ function maybeReloadForUpdate() {
 
 // null on error (as opposed to [] = genuinely no open orders), so a
 // failed fetch never wipes the columns and looks like an empty queue.
+// Times out: a request left hanging by a phone changing networks must
+// not hold up a deploy self-update (refreshesInFlight) forever.
+const FETCH_TIMEOUT_MS = 15 * 1000;
 async function fetchOrders() {
+  const abort = new AbortController();
+  const timer = setTimeout(() => abort.abort(), FETCH_TIMEOUT_MS);
   const { data, error } = await staffClient
     .from("orders")
     .select("*")
     .in("status", ["pending", "preparing", "ready"])
-    .order("created_at", { ascending: true });
+    .order("created_at", { ascending: true })
+    .abortSignal(abort.signal);
+  clearTimeout(timer);
 
   if (error) {
     console.error("Fetch orders failed", error);
@@ -283,79 +449,117 @@ async function fetchOrders() {
   return data;
 }
 
-function formatTime(isoString) {
-  const d = new Date(isoString);
-  return d.toLocaleTimeString("zh-TW", { hour: "2-digit", minute: "2-digit" });
+// ---- Taipei time (same fixed +8h trick as print.js's formatPickupTime();
+// the phone's own time zone is never used) ----
+const TAIPEI_OFFSET_MS = 8 * 60 * 60 * 1000;
+const WEEKDAY_LABELS = ["日", "一", "二", "三", "四", "五", "六"];
+
+function toTaipei(time) {
+  return new Date(new Date(time).getTime() + TAIPEI_OFFSET_MS); // read with getUTC*()
 }
 
+function taipeiDayNumber(time) {
+  return Math.floor((new Date(time).getTime() + TAIPEI_OFFSET_MS) / 86400000);
+}
+
+function formatTime(isoString) {
+  const d = toTaipei(isoString);
+  return `${String(d.getUTCHours()).padStart(2, "0")}:${String(d.getUTCMinutes()).padStart(2, "0")}`;
+}
+
+function formatDate(isoString) {
+  const d = toTaipei(isoString);
+  return `${d.getUTCMonth() + 1}/${d.getUTCDate()} (${WEEKDAY_LABELS[d.getUTCDay()]})`;
+}
+
+// "07:15" today, "12/28 (一) 07:15" on any other day.
+function formatDayTime(isoString) {
+  const time = formatTime(isoString);
+  return taipeiDayNumber(isoString) === taipeiDayNumber(Date.now()) ? time : `${formatDate(isoString)} ${time}`;
+}
+
+function isLaterDay(order) {
+  return Boolean(order.pickup_slot) && taipeiDayNumber(order.pickup_slot) > taipeiDayNumber(Date.now());
+}
+
+// Earliest pickup first, then oldest order; no slot last. Used by the
+// columns and by the auto-print queue.
+function comparePickup(a, b) {
+  const slotA = a.pickup_slot ? Date.parse(a.pickup_slot) : Infinity;
+  const slotB = b.pickup_slot ? Date.parse(b.pickup_slot) : Infinity;
+  if (slotA !== slotB) return slotA - slotB;
+  return Date.parse(a.created_at) - Date.parse(b.created_at);
+}
+
+// The card IS the kitchen ticket when nothing is printed, so it carries
+// everything both printed documents do. textContent only: names and notes
+// are customer-typed.
 function buildCard(order) {
   const template = document.getElementById("order-card-template");
   const card = template.content.firstElementChild.cloneNode(true);
+  const setOrRemove = (selector, text) => {
+    const el = card.querySelector(selector);
+    if (text) el.textContent = text;
+    else el.remove();
+  };
 
+  card.querySelector(".order-pickup").textContent = order.pickup_slot ? formatDayTime(order.pickup_slot) : "未指定時間";
   card.querySelector(".order-id").textContent = `#${order.short_id}`;
-  card.querySelector(".order-time").textContent = formatTime(order.created_at);
 
-  if (printFailed.has(order.id)) {
+  if (printingOn && printFailed.has(order.id)) {
     const warn = document.createElement("span");
     warn.className = "print-warning";
     warn.title = "自動列印失敗，請按「列印」重試";
     warn.textContent = "⚠️";
-    // .order-card-top is a space-between flex row of exactly
-    // [order-id, order-time] — insert right after order-id specifically
-    // (not appendChild, which would land after order-time instead).
     card.querySelector(".order-id").after(warn);
   }
 
   const itemsEl = card.querySelector(".order-items");
   order.items.forEach((item) => {
     const line = document.createElement("div");
-    line.textContent = item.modifiers
-      ? `${item.name}（${item.modifiers}）x${item.qty}`
-      : `${item.name} x${item.qty}`;
+    line.className = "order-item";
+    line.textContent = `${item.name} x${item.qty}`;
     itemsEl.appendChild(line);
+    if (item.modifiers) {
+      const mods = document.createElement("div");
+      mods.className = "order-modifiers";
+      mods.textContent = item.modifiers;
+      itemsEl.appendChild(mods);
+    }
   });
 
-  const noteEl = card.querySelector(".order-note");
-  if (order.note) {
-    noteEl.textContent = `備註: ${order.note}`;
-  } else {
-    noteEl.remove();
-  }
-
-  card.querySelector(".order-total").textContent = `NT$${order.total}`;
+  setOrRemove(".order-note", order.note && `備註：${order.note}`);
+  setOrRemove(".order-member", order.member_name);
+  // Same wording as the printed label — see buildCustomerLabelModel() in print.js.
+  card.querySelector(".order-payment").textContent = order.payment_method === "stored_value" ? "已用儲值支付" : "現場付款";
+  setOrRemove(".order-discount", order.stamp_discount ? `集點折抵 -NT$${order.stamp_discount}` : "");
+  card.querySelector(".order-total").textContent = `總計 NT$${order.total}`;
+  card.querySelector(".order-time").textContent = `下單 ${formatDayTime(order.created_at)}`;
 
   const actions = card.querySelector(".order-actions");
+  const addAction = (label, className, onClick) => {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = `action-btn ${className}`;
+    btn.textContent = label;
+    btn.addEventListener("click", onClick);
+    actions.appendChild(btn);
+  };
 
-  const printBtn = document.createElement("button");
-  printBtn.className = "action-btn print-btn";
-  printBtn.textContent = "🖨️ 列印";
-  printBtn.addEventListener("click", () => handlePrint(order));
-  actions.appendChild(printBtn);
-
-  const previewBtn = document.createElement("button");
-  previewBtn.className = "action-btn print-btn";
-  previewBtn.textContent = "👁️ 預覽";
-  previewBtn.addEventListener("click", () => handlePreview(order));
-  actions.appendChild(previewBtn);
+  if (printingOn) {
+    addAction("🖨️ 列印", "print-btn", () => handlePrint(order));
+    addAction("👁️ 預覽", "print-btn", () => handlePreview(order));
+  }
 
   if (order.status === "pending") {
-    const startBtn = document.createElement("button");
-    startBtn.className = "action-btn primary-btn";
-    startBtn.textContent = "開始製作";
-    startBtn.addEventListener("click", () => updateStatus(order.id, "preparing"));
-    actions.appendChild(startBtn);
+    addAction("開始製作", "primary-btn", () => {
+      acknowledgeOrders([order.id]);
+      updateStatus(order.id, "preparing");
+    });
   } else if (order.status === "preparing") {
-    const readyBtn = document.createElement("button");
-    readyBtn.className = "action-btn primary-btn";
-    readyBtn.textContent = "完成";
-    readyBtn.addEventListener("click", () => updateStatus(order.id, "ready"));
-    actions.appendChild(readyBtn);
+    addAction("完成", "primary-btn", () => updateStatus(order.id, "ready"));
   } else if (order.status === "ready") {
-    const doneBtn = document.createElement("button");
-    doneBtn.className = "action-btn primary-btn";
-    doneBtn.textContent = "已取餐";
-    doneBtn.addEventListener("click", () => updateStatus(order.id, "completed"));
-    actions.appendChild(doneBtn);
+    addAction("已取餐", "primary-btn", () => updateStatus(order.id, "completed"));
   }
 
   return card;
@@ -379,7 +583,11 @@ async function updateOrderRow(orderId, changes) {
 }
 
 async function updateStatus(orderId, newStatus) {
-  if (!(await ensureStaffSession())) return;
+  if (!(await ensureStaffSession())) {
+    // Signed out already shows the sign-in screen; offline must say so.
+    if (!document.getElementById("staff-dashboard").hidden) alert("無法連線，訂單狀態沒有變更。請檢查網路後再試。");
+    return;
+  }
   const ok = await updateOrderRow(orderId, { status: newStatus });
   if (!ok) {
     alert("更新失敗：訂單狀態沒有變更。可能是登入已失效或沒有權限，請重新整理頁面後再試。");
@@ -418,9 +626,9 @@ async function markPrinted(order) {
 // once. Manual 列印 still works.
 function haltAutoPrint(order) {
   printFailed.add(order.id); // this order also shows the ⚠️ icon
-  document.getElementById("autoprint-halted-banner").hidden = false;
   if (autoPrintHalted) return;
   autoPrintHalted = true;
+  renderPrintSetting();
   alert(
     `訂單 #${order.short_id} 已列印，但無法標記為「已列印」（可能是登入已失效或沒有權限）。\n` +
       "為避免重複列印，自動列印已暫停。請重新整理頁面，若仍發生請重新登入。"
@@ -440,8 +648,10 @@ function haltAutoPrint(order) {
 // either transferOut fails — so markPrinted() below only ever fires
 // once both documents have gone out successfully, not after just one.
 async function handlePrint(order, { silent = false } = {}) {
+  if (!printingOn || printingStopRequested) return false;
   const jobId = beginPrintJob(`order #${order.short_id}`); // a deploy self-update must never interrupt a print
   try {
+    await loadPrintScripts();
     await ThermalPrinter.printOrder(receiptDataFor(order));
     if (!(await markPrinted(order))) {
       haltAutoPrint(order); // alerts even when silent — this one needs a human
@@ -489,15 +699,19 @@ let autoPrintRunning = false;
 let autoPrintPaused = false;
 const printedThisSession = new Set();   // printed + marked, but the poll may not reflect it yet
 
-function autoPrintOrder(a, b) {
-  const slotA = a.pickup_slot ? Date.parse(a.pickup_slot) : Infinity;
-  const slotB = b.pickup_slot ? Date.parse(b.pickup_slot) : Infinity;
-  if (slotA !== slotB) return slotA - slotB;
-  return Date.parse(a.created_at) - Date.parse(b.created_at);
-}
-
+// Only orders placed after 收據列印 was switched on. Older ones still
+// waiting are counted in a hint instead, so nobody assumes they printed.
 function autoPrintPendingOrders(orders) {
-  autoPrintCandidates = orders.filter((o) => o.status === "pending" && !o.printed).sort(autoPrintOrder);
+  if (!printingOn) return;
+  const unprinted = orders.filter((o) => o.status === "pending" && !o.printed && !printedThisSession.has(o.id));
+  const isNew = (o) => Date.parse(o.created_at) > Date.parse(printSince);
+  autoPrintCandidates = unprinted.filter(isNew).sort(comparePickup);
+
+  const backlog = unprinted.length - autoPrintCandidates.length;
+  const hint = document.getElementById("print-backlog-hint");
+  hint.textContent = `有 ${backlog} 筆開啟列印前的訂單不會自動列印，需要時請按訂單上的「列印」。`;
+  hint.hidden = backlog === 0;
+
   if (!autoPrintRunning) runAutoPrintQueue();
 }
 
@@ -512,7 +726,7 @@ async function runAutoPrintQueue() {
   autoPrintRunning = true;
   try {
     for (;;) {
-      if (autoPrintHalted || autoPrintPaused) break;
+      if (!printingOn || printingStopRequested || autoPrintHalted || autoPrintPaused) break;
       const order = nextAutoPrintOrder();
       if (!order) break;
 
@@ -540,9 +754,8 @@ async function runAutoPrintQueue() {
 
 function pauseAutoPrint(order) {
   autoPrintPaused = true;
-  const banner = document.getElementById("autoprint-paused-banner");
   document.getElementById("autoprint-paused-order").textContent = `#${order.short_id}`;
-  banner.hidden = false;
+  renderPrintSetting();
   console.error(`[AutoPrint] #${order.short_id} failed to print — auto-print paused until 重新開始自動列印`);
 }
 
@@ -550,7 +763,7 @@ function pauseAutoPrint(order) {
 function resumeAutoPrint() {
   autoPrintPaused = false;
   printFailed.clear();
-  document.getElementById("autoprint-paused-banner").hidden = true;
+  renderPrintSetting();
   refresh(); // re-reads the queue; the runner starts from the oldest unprinted order
 }
 
@@ -606,7 +819,14 @@ function renderLogoPreview(container) {
   container.appendChild(canvas);
 }
 
-function handlePreview(order) {
+async function handlePreview(order) {
+  try {
+    await loadPrintScripts();
+  } catch (err) {
+    console.error(err);
+    alert("無法載入收據預覽，請檢查網路後再試");
+    return;
+  }
   showReceiptPreview(receiptDataFor(order), { kitchenTicket: true });
 }
 
@@ -646,12 +866,14 @@ function sampleLabelData() {
 }
 
 async function handleTestLabel() {
+  if (!printingOn || printingStopRequested) return;
   const data = sampleLabelData();
-  showReceiptPreview(data, { kitchenTicket: false }); // show what's being printed
   const btn = document.getElementById("test-label-btn");
   btn.disabled = true;
   const jobId = beginPrintJob("test label");
   try {
+    await loadPrintScripts();
+    showReceiptPreview(data, { kitchenTicket: false }); // show what's being printed
     await ThermalPrinter.printTestLabel(data);
   } catch (err) {
     console.error("[TestLabel] print failed", err);
@@ -682,41 +904,313 @@ async function refresh() {
   }
 }
 
+let refreshSeq = 0;
+let lastAppliedSeq = 0;
+let latestOrders = null;  // live orders from the last good poll; null until there is one
+let lastRenderKey = null; // skips re-rendering when nothing changed, so a poll can't swallow a tap
+
 async function refreshOnce() {
-  if (!(await ensureStaffSession())) return; // signed out / refresh failed → sign-in screen, polling stopped
+  const seq = ++refreshSeq;
+  if (!(await ensureStaffSession())) return; // signed out → sign-in screen, polling stopped; offline → next poll retries
   const orders = await fetchOrders();
   if (orders === null) return; // fetch failed — keep the last good render rather than showing an empty queue
+  if (!pollTimer) return; // signed out while this was loading
+  lastPollOkAt = Date.now();
+  renderConnectionBanner();
+  if (seq < lastAppliedSeq) return; // a slow, older answer must not overwrite a newer one
+  lastAppliedSeq = seq;
 
   // Test orders (is_test = true — decided server-side by place-order
   // from feature_flags for the verified LINE user) never mix into the live
-  // kitchen queue or its auto-print sweep; they render in their own
-  // section below instead. Split once here rather than filtering in
+  // kitchen queue, its alerts or its auto-print sweep; they render in their
+  // own section below instead. Split once here rather than filtering in
   // the DB query so both views come from the same poll tick and can't
   // drift out of sync with each other.
-  const liveOrders = orders.filter((o) => !o.is_test);
+  latestOrders = orders.filter((o) => !o.is_test);
   const testOrders = orders.filter((o) => o.is_test);
 
-  const columns = { pending: [], preparing: [], ready: [] };
-  liveOrders.forEach((o) => {
-    if (columns[o.status]) columns[o.status].push(o);
-  });
+  trackNewOrders(latestOrders);
+  renderOrders(latestOrders, testOrders);
+  autoPrintPendingOrders(latestOrders); // test orders are never auto-printed
+}
 
+function renderOrders(liveOrders, testOrders) {
+  // Today's date is part of the key: at Taipei midnight 預約訂單 move into
+  // the live columns even though no order changed.
+  const key = JSON.stringify([taipeiDayNumber(Date.now()), printingOn, [...printFailed], liveOrders, testOrders]);
+  if (key === lastRenderKey) return;
+  lastRenderKey = key;
+
+  const fill = (id, list) =>
+    document.getElementById(id).replaceChildren(...list.sort(comparePickup).map(buildCard));
+
+  const todayOrders = liveOrders.filter((o) => !isLaterDay(o));
   ["pending", "preparing", "ready"].forEach((status) => {
-    const container = document.getElementById(`col-${status}`);
-    container.innerHTML = "";
-    columns[status].forEach((order) => container.appendChild(buildCard(order)));
+    fill(`col-${status}`, todayOrders.filter((o) => o.status === status));
   });
 
-  const testContainer = document.getElementById("col-test");
-  testContainer.innerHTML = "";
-  testOrders.forEach((order) => testContainer.appendChild(buildCard(order)));
   // Only take up screen space when there's actually something to
   // check — see the [hidden]-vs-CSS-display note in CLAUDE.md before
-  // giving .test-orders-section an unconditional `display` anywhere.
-  document.getElementById("test-orders-section").hidden = testOrders.length === 0;
+  // giving either <details> section an unconditional `display` anywhere.
+  const laterOrders = liveOrders.filter(isLaterDay);
+  fill("col-later", laterOrders);
+  document.getElementById("later-orders-count").textContent = laterOrders.length;
+  document.getElementById("later-orders-section").hidden = laterOrders.length === 0;
 
-  autoPrintPendingOrders(liveOrders); // test orders are never auto-printed
+  fill("col-test", testOrders);
+  document.getElementById("test-orders-section").hidden = testOrders.length === 0;
 }
+
+// ============================================================
+// NEW-ORDER ALERT — chime + 新訂單 banner
+//
+// An order is NEW if its id isn't in the saved `seen` list. Seen ids are
+// saved the moment an order is noticed, so a reload never announces it
+// twice, and an order that arrived while the page was closed or reloading
+// is still announced. A device with no saved list yet (first load) treats
+// everything already open as seen.
+//
+// `unackedOrders` ({ id: "today" | "later" }) are announced but not yet
+// dealt with: "today" rings every 15s until 知道了 / 開始製作 (or the order
+// leaves 待處理 on any device); "later" (預約訂單) chimes once and only
+// stays on the banner. It is saved too, so a reload carries on with the
+// same 15s rhythm instead of silently dropping an unanswered alert. The
+// today/later choice is fixed at arrival — nothing starts ringing at midnight.
+//
+// If the browser blocks sound, chimeOwed stays true and the chime plays as
+// soon as audio is unlocked.
+// ============================================================
+const CHIME_REPEAT_MS = 15 * 1000;
+const MAX_SEEN_IDS = 500;
+
+const savedAlert = loadSetting(ALERT_SETTING_KEY);
+let alertsOn = !(savedAlert && savedAlert.on === false);
+
+const savedSeen = loadSetting(SEEN_ORDERS_KEY);
+let seenOrders = savedSeen && Array.isArray(savedSeen.seen) ? new Set(savedSeen.seen) : null; // null = first load
+let unackedOrders = (seenOrders && savedSeen.unacked) || {};
+let chimeOwed = Boolean(seenOrders && savedSeen.chimeOwed);
+let lastChimeAt = (seenOrders && Number(savedSeen.lastChimeAt)) || 0;
+
+function saveAlertState() {
+  saveSetting(SEEN_ORDERS_KEY, { seen: [...(seenOrders || [])], unacked: unackedOrders, chimeOwed, lastChimeAt });
+}
+
+function trackNewOrders(liveOrders) {
+  const before = JSON.stringify(unackedOrders);
+  const firstLoad = seenOrders === null;
+  if (firstLoad) seenOrders = new Set();
+
+  const fresh = liveOrders.filter((o) => !seenOrders.has(o.id));
+  fresh.forEach((o) => seenOrders.add(o.id));
+
+  const announce = firstLoad || !alertsOn ? [] : fresh.filter((o) => o.status === "pending");
+  announce.forEach((o) => {
+    unackedOrders[o.id] = isLaterDay(o) ? "later" : "today";
+  });
+  if (announce.length > 0) chimeOwed = true;
+
+  // Started, finished or cancelled — here or on another device.
+  const pendingIds = new Set(liveOrders.filter((o) => o.status === "pending").map((o) => o.id));
+  Object.keys(unackedOrders).forEach((id) => {
+    if (!pendingIds.has(id)) delete unackedOrders[id];
+  });
+  if (Object.keys(unackedOrders).length === 0) chimeOwed = false;
+
+  if (seenOrders.size > MAX_SEEN_IDS) {
+    const openIds = new Set(liveOrders.map((o) => o.id));
+    for (const id of seenOrders) {
+      if (seenOrders.size <= MAX_SEEN_IDS) break;
+      if (!openIds.has(id)) seenOrders.delete(id);
+    }
+  }
+
+  if (firstLoad || fresh.length > 0 || before !== JSON.stringify(unackedOrders)) saveAlertState();
+  renderNewOrderBanner();
+  tickAlerts();
+}
+
+function acknowledgeOrders(ids) {
+  ids.forEach((id) => delete unackedOrders[id]);
+  if (Object.keys(unackedOrders).length === 0) chimeOwed = false;
+  saveAlertState();
+  renderNewOrderBanner();
+}
+
+function renderNewOrderBanner() {
+  const orders = (latestOrders || []).filter((o) => unackedOrders[o.id]).sort(comparePickup);
+  document.getElementById("new-order-banner").hidden = !alertsOn || orders.length === 0;
+  // Names three at most, so a busy morning can't fill a phone screen.
+  const names = orders
+    .slice(0, 3)
+    .map((o) => `#${o.short_id}${o.pickup_slot ? `（${formatDayTime(o.pickup_slot)} 取餐）` : ""}`)
+    .join("、");
+  document.getElementById("new-order-list").textContent = orders.length > 3 ? `${names} 等 ${orders.length} 筆` : names;
+}
+
+// Runs every second and right after each poll.
+function tickAlerts() {
+  if (!alertsOn || !latestOrders) return;
+  const ringing = Object.values(unackedOrders).includes("today");
+  const sinceLast = Date.now() - lastChimeAt;
+  const repeatDue = ringing && (sinceLast >= CHIME_REPEAT_MS || sinceLast < 0);
+  if (!(chimeOwed || repeatDue) || !playChime()) return;
+  chimeOwed = false;
+  lastChimeAt = Date.now();
+  saveAlertState();
+}
+
+// ---- Sound (Web Audio, no file to load). Browsers keep it suspended
+// until someone taps the page, and iOS can take it away again after a call
+// or app switch — so its real state is shown on screen, never assumed. ----
+const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+let audioContext = null;
+let audioUnlockFailed = false;
+
+function audioReady() {
+  return Boolean(audioContext) && audioContext.state === "running";
+}
+
+// Must be called from a tap to be sure of working. Resolves to audioReady().
+async function unlockAudio() {
+  try {
+    if (!audioContext && AudioContextClass) {
+      audioContext = new AudioContextClass();
+      audioContext.addEventListener("statechange", () => {
+        if (audioReady()) audioUnlockFailed = false;
+        renderAudioBanner();
+        tickAlerts();
+      });
+    }
+    if (audioContext && !audioReady()) {
+      // A blocked resume() can stay pending forever, hence the race.
+      await Promise.race([audioContext.resume(), new Promise((resolve) => setTimeout(resolve, 1000))]);
+    }
+  } catch (err) {
+    console.error("[Alert] could not start audio", err);
+  }
+  renderAudioBanner();
+  return audioReady();
+}
+
+// Two rising three-note phrases, about 1.3s. Returns false if blocked.
+function playChime() {
+  if (!audioReady()) return false;
+  const start = audioContext.currentTime + 0.02;
+  [784, 988, 1319, 784, 988, 1319].forEach((frequency, i) => {
+    const at = start + i * 0.16 + (i >= 3 ? 0.2 : 0);
+    const osc = audioContext.createOscillator();
+    const gain = audioContext.createGain();
+    osc.type = "triangle";
+    osc.frequency.value = frequency;
+    gain.gain.setValueAtTime(0.0001, at);
+    gain.gain.exponentialRampToValueAtTime(0.9, at + 0.015);
+    gain.gain.exponentialRampToValueAtTime(0.0001, at + 0.3);
+    osc.connect(gain).connect(audioContext.destination);
+    osc.start(at);
+    osc.stop(at + 0.32);
+  });
+  return true;
+}
+
+function renderAudioBanner() {
+  document.getElementById("audio-banner").hidden = !alertsOn || audioReady();
+  document.getElementById("audio-banner-text").textContent = audioUnlockFailed
+    ? "提示音無法播放，新訂單不會發出聲音。請再按一次，或重新整理頁面。"
+    : "提示音被瀏覽器擋住，新訂單不會發出聲音。";
+}
+
+async function handleStartTaking() {
+  requestWakeLock();
+  audioUnlockFailed = !(await unlockAudio());
+  renderAudioBanner();
+  tickAlerts();
+}
+
+async function handleTestChime() {
+  if (await unlockAudio()) {
+    playChime();
+  } else {
+    audioUnlockFailed = true;
+    renderAudioBanner();
+    alert("提示音無法播放，請重新整理頁面後再試。");
+  }
+}
+
+function handleAlertSwitch() {
+  alertsOn = !alertsOn;
+  saveSetting(ALERT_SETTING_KEY, { on: alertsOn });
+  if (!alertsOn) acknowledgeOrders(Object.keys(unackedOrders));
+  renderSwitch("alert-switch", alertsOn);
+  renderNewOrderBanner();
+  renderAudioBanner();
+}
+
+// ============================================================
+// PHONE: keep the screen on, notice a dead connection
+// ============================================================
+const CONNECTION_LOST_MS = 30 * 1000;
+let lastPollOkAt = Date.now();
+let wakeLock = null;
+let wakeLockPending = false;
+
+function renderConnectionBanner() {
+  document.getElementById("connection-banner").hidden = !(pollTimer && Date.now() - lastPollOkAt > CONNECTION_LOST_MS);
+}
+
+// The browser drops the lock whenever the page is hidden, so this is
+// called again on visibilitychange. If it's refused or unsupported, a hint
+// tells staff to turn off auto-lock instead.
+async function requestWakeLock() {
+  if (wakeLock || wakeLockPending || document.visibilityState !== "visible") return;
+  if (document.getElementById("staff-dashboard").hidden) return;
+  wakeLockPending = true;
+  try {
+    const lock = await navigator.wakeLock.request("screen");
+    wakeLock = lock;
+    lock.addEventListener("release", () => {
+      if (wakeLock === lock) wakeLock = null;
+    });
+    if (document.getElementById("staff-dashboard").hidden) releaseWakeLock(); // signed out meanwhile
+  } catch (err) {
+    console.warn("[WakeLock] not available", err);
+  } finally {
+    wakeLockPending = false;
+    document.getElementById("wake-lock-hint").hidden = Boolean(wakeLock) || document.visibilityState !== "visible";
+  }
+}
+
+function releaseWakeLock() {
+  if (wakeLock) wakeLock.release().catch(() => {});
+  wakeLock = null;
+}
+
+document.getElementById("print-switch").addEventListener("click", handlePrintSwitch);
+document.getElementById("alert-switch").addEventListener("click", handleAlertSwitch);
+document.getElementById("test-chime-btn").addEventListener("click", handleTestChime);
+document.getElementById("audio-start-btn").addEventListener("click", handleStartTaking);
+document.getElementById("new-order-ack-btn").addEventListener("click", () => acknowledgeOrders(Object.keys(unackedOrders)));
+document.addEventListener("click", () => {
+  if (alertsOn && !audioReady()) unlockAudio(); // any tap will do, e.g. after iOS interrupted the audio
+});
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState !== "visible" || !pollTimer) return;
+  refresh();
+  requestWakeLock();
+  if (alertsOn) unlockAudio();
+});
+window.addEventListener("online", () => {
+  if (pollTimer) refresh();
+});
+setInterval(() => {
+  renderConnectionBanner();
+  if (pollTimer) tickAlerts();
+}, 1000);
+
+renderSwitch("alert-switch", alertsOn);
+renderPrintSetting();
+renderAudioBanner();
+if (alertsOn) unlockAudio(); // succeeds without a tap only where the browser allows it; otherwise the banner stays
 
 document.getElementById("test-label-btn").addEventListener("click", handleTestLabel);
 document.getElementById("autoprint-resume-btn").addEventListener("click", resumeAutoPrint);
@@ -724,7 +1218,9 @@ document.getElementById("receipt-preview-close").addEventListener("click", close
 document.getElementById("receipt-preview-backdrop").addEventListener("click", closePreview);
 
 document.getElementById("connect-printer-btn").addEventListener("click", async () => {
+  if (!printingOn) return;
   try {
+    await loadPrintScripts();
     await ThermalPrinter.connectPrinter();
     document.getElementById("connect-printer-btn").textContent = "✓ 印表機已連接";
   } catch (err) {
@@ -1072,8 +1568,9 @@ staffClient.auth.onAuthStateChange((event) => {
 // stored, still-valid session → dashboard + polling; none → sign-in.
 // Polling only ever starts once signed in.
 loadShopInfo().then(async () => {
-  const { data } = await staffClient.auth.getSession();
-  if (data.session) {
+  if (printingOn) await loadPrintScripts().catch((err) => console.error("[Print]", err)); // retried by the next print
+  const { data, error } = await staffClient.auth.getSession();
+  if (data.session || isOfflineAuthError(error)) {
     showDashboard();
     startPolling();
   } else {

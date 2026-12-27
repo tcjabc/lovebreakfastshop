@@ -31,7 +31,7 @@ NOT work for `staff/index.html` — WebUSB requires a secure context
 |-|-|
 |`index.html` / `app.js` / `style.css`|Customer-facing ordering app (opens in LIFF)|
 |`menu.json`|Single source of truth for menu data, prices, option/add-on ids, shop info, and the stamp-card/pickup-window rules — edited directly, no admin UI; fetched at runtime by `app.js` and `staff.js` (replaced `menu.js`). Any price/option change must bump its `version`; see its `_notes`|
-|`staff/index.html` / `staff/staff.js` / `staff/staff-style.css`|Staff tablet dashboard: order queue (Pending/Preparing/Ready), print button — moved from repo-root `staff.html`/`staff.js`/`staff-style.css` into `staff/` alongside the PIN gate (see "Staff dashboard PIN gate" below)|
+|`staff/index.html` / `staff/staff.js` / `staff/staff-style.css`|Staff dashboard for a phone or tablet, with or without a printer: order queue (待處理/製作中/可取餐/預約訂單), new-order alert, optional printing (see "Staff dashboard: per-device behaviour" below) — moved from repo-root `staff.html`/`staff.js`/`staff-style.css` into `staff/` alongside the PIN gate (see "Staff dashboard PIN gate" below)|
 |`receipt-logo.js`|GENERATED: the black-and-white logo printed at the top of the customer label only, as pre-converted 1-bit ESC/POS raster rows (320 dots wide, base64) from `assets/logo-receipts-source.bmp`. Loaded before `print.js` on the staff page; if it's missing, labels print without it|
 |`print.js`|ESC/POS receipt building (separate kitchen ticket + customer label documents) + WebUSB printer connection (Chrome-on-Android only)|
 |`supabase-config.js`|Supabase client + order insert/favourites/order-history helpers, shared by customer and staff apps|
@@ -99,7 +99,8 @@ and reloads itself when the value changes (customer: never with the
 checkout/options sheet, login dialog or confirmation screen open, or
 mid-submit — the cart and note are restored after the reload; staff:
 only between polls, never during a print job or with the 會員儲值 panel
-open — the staff session and PIN cookie survive the reload).
+open, and never while a new-order alert is unanswered — the staff
+session and PIN cookie survive the reload).
 **Nothing needs bumping by hand:** `/version.json` is not a file — no
 static asset matches it, so the request falls through to `worker.js`,
 which returns the Worker version id from the `CF_VERSION_METADATA`
@@ -153,6 +154,38 @@ reloads/PIN-cookie expiry via `staffClient.auth`'s own refresh token;
 signing out (`登出`) clears it. This authenticated session is what
 `orders`/`members`' RLS policies (below) actually check — the PIN gate
 alone grants no database access at all.
+
+## Staff dashboard: per-device behaviour
+
+All of this is `localStorage` on the device, never the database, so a
+phone and the shop tablet can be set differently:
+
+* **收據列印 (`lb-staff-print`, default OFF).** OFF: no auto-print,
+  print buttons, print banners or ⚠️, no `orders.printed` writes, and
+  `print.js`/`receipt-logo.js` aren't even loaded, because `print.js`
+  touches `navigator.usb` as soon as it runs. Their `<script>` tags
+  (and `?v=`) sit in the inert `#print-scripts` template in
+  `staff/index.html`; `loadPrintScripts()` loads them when ON. **The
+  shop tablet must be switched ON once.** ON: auto-print only takes
+  orders newer than `since`, which is the newest existing order's
+  `created_at` at switch-on (server clock, not the device's). Older
+  ones need a manual 列印. Later-day orders still print on arrival.
+* **新訂單提示 (`lb-staff-alert`, default ON).** Web Audio chime +
+  banner, every 15s until 知道了/開始製作 or the order leaves 待處理.
+  Later-day orders chime once. Test orders and those open at a device's
+  first load never alert. `lb-staff-seen` holds seen ids and unanswered
+  alerts, so a reload neither re-announces nor drops one.
+* **Audio needs a tap** (開始接單, or any tap) after most page loads.
+  `renderAudioBanner()` shows the AudioContext's real state; never
+  assume sound works.
+* **Queue order** is `comparePickup()`: pickup slot, then `created_at`,
+  no slot last. A slot on a later Taipei day goes in 預約訂單 and moves
+  to the live columns at Taipei midnight.
+* **Offline is not signed out.** `ensureStaffSession()` treats a
+  retryable auth error as a failed poll, not a sign-out. 30s without a
+  successful poll shows 連線中斷，可能漏單.
+* The screen is held on with the Wake Lock API; if refused, a hint says
+  to turn off auto-lock. A locked phone does NOT alert.
 
 ## Backend: Supabase
 
@@ -492,11 +525,6 @@ in `app.js`) each name one of these and each is actually built:
 
 **Known gaps, not yet done:**
 
-* **Staff-side pickup-time queue filter/sort.** Checkout reserves a
-  real 15-minute slot (`reserve_pickup_slot()`, see README's "Pickup
-  time slots") and both printed tickets show it, but `staff.js`'s
-  order queue itself has no sort/filter by `pickup_slot` yet — it's
-  purely FIFO by `created_at`, same as before slots existed.
 * **Stored Value refunds.** Spend and top-up are both wired end-to-end;
   refunds (e.g. a cancelled order that was paid with stored value)
   aren't — see README's "Stored Value" status note.

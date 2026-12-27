@@ -230,7 +230,7 @@ Once this is in place: a tester's checkout (see above) stamps
 `orders.user_id`/`is_test` and upserts a `members` row automatically —
 nothing further to configure. `staff/index.html`'s dashboard keeps
 `is_test = true` orders out of the three live columns and out of
-auto-print, showing them instead in their own "🧪 Test Orders" section
+auto-print, showing them instead in their own "🧪 測試訂單" section
 so they're still checkable by hand.
 
 ### Stored Value
@@ -529,9 +529,9 @@ the card itself (`#benefits-card`) was previously only ever opened
 pre-login as a sign-up pitch; this reuses it rather than building a
 second dialog, hiding its login button when already signed in.
 
-## Step 7 — Set up the staff tablet
+## Step 7 — Set up the staff phone or tablet
 
-1. On the Android tablet, open **Chrome** and go to your site's URL +
+1. On the phone or tablet (printing needs Android), open **Chrome** and go to your site's URL +
    `/staff/` (e.g. `https://yourshop-order.<subdomain>.workers.dev/staff/`)
    — this is a Cloudflare Workers-with-static-assets deployment
    (`wrangler deploy`, see `wrangler.jsonc`), and `/staff/` is PIN-gated
@@ -545,15 +545,28 @@ second dialog, hiding its login button when already signed in.
    exists alongside `wrangler.jsonc` — don't delete it
 2. Add it to the home screen (Chrome menu → "Add to Home screen") so it
    opens like an app
-3. Plug the USB thermal printer into the tablet (use a USB-OTG
+3. Tap **開始接單** so the browser allows sound, then **測試提示音** to
+   check the volume. Do this each time the page says sound is blocked.
+   Keep the page open with the screen on: a locked phone can't alert.
+   If the page says it can't keep the screen on, set the phone's
+   auto-lock to Never
+4. **No printer?** Skip to step 8 — 收據列印 is off by default and the order
+   cards show everything the tickets would. **With a printer**, carry on
+5. Switch **收據列印** to 開 (once per device). Only orders placed after
+   this print automatically; use 列印 on a card for earlier ones
+6. Plug the USB thermal printer into the tablet (use a USB-OTG
    adapter/cable if the tablet only has USB-C)
-4. Tap **"連接印表機 Connect printer"** — Chrome will show a device
+7. Tap **連接印表機** — Chrome will show a device
    picker; select the printer. This permission is remembered, so you
    only need to do this once (until the printer is unplugged and a
    different port/cable is used)
-5. New orders appear in the **Pending** column automatically (checks
-   every 5 seconds). Tapping **Start** moves it to Preparing, **Ready**
-   moves it to the Ready column, **Picked up** clears it
+8. New orders appear in **待處理** automatically (checks every 5
+   seconds), earliest pickup first. **開始製作** moves one to 製作中,
+   **完成** to 可取餐, **已取餐** clears it. Orders for a later day wait
+   in **預約訂單** until their day. A new order chimes every 15 seconds
+   until **知道了** or **開始製作**
+9. A red **連線中斷，可能漏單** means no update for 30 seconds: check
+   the network, new orders may be waiting
 
 ### If Chinese text prints as garbled characters
 

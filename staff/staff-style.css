@@ -10,6 +10,10 @@
   --clay-line: #DCCBAE; /* hairline borders — not part of the palette, kept as-is */
   --amber: #C97C1E;     /* kept as a neutral so Pending stays distinguishable from Ready */
   --gold-dark: #D6901F; /* kept as a neutral so Preparing stays distinguishable from Ready */
+  --amber-soft: rgba(201, 124, 30, 0.12); /* note highlight, non-PIN errors */
+
+  --tap-target: 48px;   /* minimum height of anything staff tap */
+  --text-glance: 26px;  /* pickup time + order number: readable from a counter away */
 }
 
 * { box-sizing: border-box; }
@@ -25,6 +29,8 @@ body {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
   padding: 16px 20px;
   background: var(--color-text);
   color: white;
@@ -63,7 +69,59 @@ body {
   opacity: 0.7;
 }
 
+.staff-header-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+/* 收據列印 / 新訂單提示 / 測試提示音 */
+.staff-settings {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 12px 16px 0;
+}
+
+.switch-btn {
+  min-height: var(--tap-target);
+  padding: 8px 14px;
+  border: 1.5px solid var(--clay-line);
+  border-radius: 10px;
+  background: white;
+  color: var(--color-text);
+  font-family: inherit;
+  font-weight: 700;
+  font-size: 13.5px;
+  cursor: pointer;
+}
+
+.switch-btn:disabled {
+  opacity: 0.5;
+}
+
+.switch-state {
+  display: inline-block;
+  margin-left: 4px;
+  padding: 2px 10px;
+  border-radius: 8px;
+  background: var(--clay-line);
+}
+
+.switch-btn[aria-checked="true"] .switch-state {
+  background: var(--color-primary);
+  color: white;
+}
+
+/* No display rule, so [hidden] works as-is. */
+.staff-hint {
+  flex-basis: 100%;
+  margin: 0;
+  font-size: 13.5px;
+}
+
 .connect-btn {
+  min-height: var(--tap-target);
   padding: 10px 16px;
   border-radius: 10px;
   border: none;
@@ -81,7 +139,7 @@ body {
 
 .columns {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 14px;
   padding: 16px;
   align-items: start;
@@ -111,7 +169,8 @@ body {
    staff.js toggles the section's [hidden] attribute in JS, and this
    repo has already been bitten once by a CSS `display` rule silently
    overriding [hidden] (see CLAUDE.md's hidden/toggle bug note). */
-.test-orders-section {
+.test-orders-section,
+.later-orders-section {
   margin: 0 16px 16px;
   padding: 12px;
   border: 2px dashed var(--color-primary);
@@ -119,16 +178,26 @@ body {
   background: var(--color-bg-alt);
 }
 
+.later-orders-section {
+  border: 2px solid var(--clay-line);
+}
+
 /* <summary> — collapsed by default (see staff/index.html); the browser's
    own disclosure triangle is left in place as the expand/collapse
    affordance rather than replaced with something custom. */
-.test-orders-heading {
-  margin: 4px 6px 12px;
+.test-orders-heading,
+.later-orders-heading {
+  padding: 12px 6px;
+  min-height: var(--tap-target);
   font-size: 15px;
   font-weight: 900;
   color: var(--color-primary);
   cursor: pointer;
   user-select: none;
+}
+
+.later-orders-heading {
+  color: var(--color-text);
 }
 
 .order-cards {
@@ -142,62 +211,91 @@ body {
   border: 1.5px solid var(--clay-line);
   border-radius: 12px;
   padding: 12px;
+  overflow-wrap: anywhere; /* a long unbroken note must not widen the page */
 }
 
 .order-card-top {
   display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
   justify-content: space-between;
+  column-gap: 12px;
   font-weight: 900;
-  color: var(--color-text);
-  font-size: 15px;
-  margin-bottom: 6px;
+  font-size: var(--text-glance);
+  line-height: 1.25;
+  margin-bottom: 8px;
 }
 
-/* Sits between .order-id and .order-time (see buildCard() in
-   staff.js) when an order's auto-print attempt failed this session.
-   margin-right: auto keeps it snug against .order-id instead of the
-   parent's space-between spreading it out evenly across all three
-   items — it absorbs the free space itself, pushing .order-time to
-   the far right same as with just the two original items. */
+.order-pickup {
+  color: var(--color-primary);
+}
+
+/* ⚠️ next to .order-id when this order's auto-print failed. */
 .print-warning {
-  margin-right: auto;
-  padding-left: 4px;
-  font-size: 13px;
-}
-
-.order-time {
-  font-weight: 500;
-  color: var(--color-text);
-  opacity: 0.6;
-  font-size: 13px;
+  font-size: 15px;
 }
 
 .order-items {
-  font-size: 14px;
-  line-height: 1.6;
-  margin-bottom: 6px;
+  margin-bottom: 10px;
+}
+
+.order-item {
+  font-size: 18px;
+  font-weight: 700;
+  line-height: 1.5;
+}
+
+.order-modifiers {
+  padding-left: 1em;
+  font-size: 16px;
+  line-height: 1.5;
 }
 
 .order-note {
-  font-size: 12.5px;
-  color: var(--amber);
-  margin-bottom: 6px;
+  margin-bottom: 10px;
+  padding: 8px 10px;
+  border: 1.5px solid var(--amber);
+  border-radius: 9px;
+  background: var(--amber-soft);
+  font-size: 16px;
+  font-weight: 700;
+  white-space: pre-wrap;
+}
+
+.order-member,
+.order-discount {
+  font-size: 15px;
+  margin-bottom: 4px;
+}
+
+.order-sum {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  column-gap: 12px;
+  font-weight: 700;
+  font-size: 16px;
 }
 
 .order-total {
-  font-weight: 700;
-  font-size: 14px;
   color: var(--color-primary);
-  margin-bottom: 10px;
+}
+
+.order-time {
+  margin: 4px 0 10px;
+  font-size: 13px;
+  opacity: 0.6;
 }
 
 .order-actions {
   display: flex;
+  flex-wrap: wrap;
   gap: 8px;
 }
 
 .action-btn {
   flex: 1;
+  min-height: var(--tap-target);
   padding: 10px 6px;
   border-radius: 9px;
   border: none;
@@ -205,6 +303,12 @@ body {
   font-weight: 700;
   font-size: 13px;
   cursor: pointer;
+}
+
+/* The status button gets its own full-width row under 列印/預覽. */
+.action-btn.primary-btn {
+  flex-basis: 100%;
+  font-size: 16px;
 }
 
 .print-btn {
@@ -262,6 +366,8 @@ body {
 }
 
 .receipt-preview-close {
+  width: var(--tap-target);
+  height: var(--tap-target);
   border: none;
   background: transparent;
   font-size: 16px;
@@ -337,10 +443,6 @@ body {
    in sync by hand if the shared look ever changes.
    ============================================================ */
 
-.stored-value-btn {
-  margin-left: 8px;
-}
-
 .sheet-backdrop {
   position: fixed;
   inset: 0;
@@ -404,7 +506,8 @@ body {
   cursor: pointer;
   padding: 4px;
   flex-shrink: 0;
-  width: 24px;
+  width: var(--tap-target);
+  height: var(--tap-target);
 }
 
 .note-label {
@@ -420,7 +523,8 @@ body {
   border: 1.5px solid var(--clay-line);
   border-radius: 10px;
   font-family: inherit;
-  font-size: 14px;
+  font-size: 16px; /* iOS zooms the page into any field smaller than this */
+  min-height: var(--tap-target);
   background: white;
 }
 
@@ -579,7 +683,7 @@ body {
    plus a distinct leading icon, so this can never be mistaken for
    "you mistyped the PIN" at a glance. */
 .sv-error.generic {
-  background: rgba(201, 124, 30, 0.12);
+  background: var(--amber-soft);
   color: var(--amber);
 }
 
@@ -593,7 +697,25 @@ body {
 
 @media (max-width: 720px) {
   .columns {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
+    padding: 12px;
+  }
+
+  .column {
+    min-height: 0;
+  }
+
+  .staff-header {
+    padding: 12px;
+  }
+
+  .staff-settings {
+    padding: 12px 12px 0;
+  }
+
+  .test-orders-section,
+  .later-orders-section {
+    margin: 0 12px 12px;
   }
 }
 
@@ -656,6 +778,8 @@ body {
 
 /* Deliberately low-key: a text button, not another red action button. */
 .signout-btn {
+  min-height: var(--tap-target);
+  min-width: var(--tap-target);
   padding: 8px 10px;
   border: none;
   background: transparent;
@@ -670,7 +794,14 @@ body {
   text-decoration: underline;
 }
 
-/* Persistent warning when auto-print has been halted (no display rule). */
+/* Sticky strip holding every banner. Below the dialogs (z-index 20+). */
+.staff-banners {
+  position: sticky;
+  top: 0;
+  z-index: 10;
+}
+
+/* No display rule here, so [hidden] works as-is. */
 .staff-banner {
   padding: 10px 20px;
   background: var(--color-primary);
@@ -691,8 +822,9 @@ body {
 /* 重新開始自動列印 inside the red paused banner (no display rule on the
    banner itself, so [hidden] keeps working). */
 .staff-banner-btn {
-  margin-left: 8px;
-  padding: 6px 12px;
+  min-height: var(--tap-target);
+  margin: 4px 0 4px 8px;
+  padding: 6px 16px;
   border: none;
   border-radius: 8px;
   background: white;
@@ -701,4 +833,13 @@ body {
   font-weight: 700;
   font-size: 13.5px;
   cursor: pointer;
+}
+
+.staff-banner + .staff-banner {
+  border-top: 1px solid white;
+}
+
+/* Needs doing, but nothing has gone wrong yet: 開始接單. */
+.staff-banner.notice {
+  background: var(--color-text);
 }

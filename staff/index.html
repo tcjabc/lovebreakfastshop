@@ -15,7 +15,7 @@
 <meta name="theme-color" content="#fbefe6" />
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;700;900&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="staff-style.css?v=20260929" />
+<link rel="stylesheet" href="staff-style.css?v=20261227" />
 </head>
 <body>
 
@@ -50,19 +50,37 @@
        CLAUDE.md's hidden/toggle bug note). -->
   <div id="staff-dashboard" hidden>
 
-  <!-- Shown if marking an order printed ever fails (e.g. lost
-       permissions): auto-print stops so nothing prints in a loop. -->
-  <!-- Shown when an auto-print fails (printer off, out of paper, USB,
-       not connected): the queue pauses instead of failing every other
-       order the same way. 重新開始自動列印 retries that order and carries
-       on with the rest. See pauseAutoPrint() in staff.js. -->
-  <div id="autoprint-paused-banner" class="staff-banner" hidden>
-    自動列印已暫停：訂單 <span id="autoprint-paused-order"></span> 列印失敗。請確認印表機已開啟、有紙並已連接（必要時按「連接印表機」），再按
-    <button id="autoprint-resume-btn" class="staff-banner-btn" type="button">重新開始自動列印</button>
-  </div>
+  <!-- All banners share one sticky strip, so they stay in view while
+       scrolling the queue on a phone. -->
+  <div class="staff-banners">
+    <!-- No successful poll for 30s — see renderConnectionBanner(). -->
+    <div id="connection-banner" class="staff-banner" role="alert" hidden>連線中斷，可能漏單</div>
 
-  <div id="autoprint-halted-banner" class="staff-banner" hidden>
-    自動列印已暫停：訂單已列印但無法標記為「已列印」。請重新整理頁面，若仍發生請重新登入。
+    <div id="new-order-banner" class="staff-banner" role="alert" hidden>
+      <span class="staff-banner-text">🔔 新訂單 <span id="new-order-list"></span></span>
+      <button id="new-order-ack-btn" class="staff-banner-btn" type="button">知道了</button>
+    </div>
+
+    <!-- Browsers block sound until the page is tapped. -->
+    <div id="audio-banner" class="staff-banner notice" hidden>
+      <span id="audio-banner-text" class="staff-banner-text"></span>
+      <button id="audio-start-btn" class="staff-banner-btn" type="button">開始接單</button>
+    </div>
+
+    <!-- Shown when an auto-print fails (printer off, out of paper, USB,
+         not connected): the queue pauses instead of failing every other
+         order the same way. 重新開始自動列印 retries that order and carries
+         on with the rest. See pauseAutoPrint() in staff.js. -->
+    <div id="autoprint-paused-banner" class="staff-banner" hidden>
+      自動列印已暫停：訂單 <span id="autoprint-paused-order"></span> 列印失敗。請確認印表機已開啟、有紙並已連接（必要時按「連接印表機」），再按
+      <button id="autoprint-resume-btn" class="staff-banner-btn" type="button">重新開始自動列印</button>
+    </div>
+
+    <!-- Shown if marking an order printed ever fails (e.g. lost
+         permissions): auto-print stops so nothing prints in a loop. -->
+    <div id="autoprint-halted-banner" class="staff-banner" hidden>
+      自動列印已暫停：訂單已列印但無法標記為「已列印」。請重新整理頁面，若仍發生請重新登入。
+    </div>
   </div>
 
   <header class="staff-header">
@@ -73,11 +91,22 @@
         <p class="staff-subtitle">訂單</p>
       </div>
     </div>
-    <button id="connect-printer-btn" class="connect-btn">🖨️ 連接印表機</button>
-    <button id="test-label-btn" class="connect-btn" title="只印一張範例顧客收據（含標誌），不建立訂單">🧾 測試列印</button>
-    <button id="stored-value-btn" class="connect-btn stored-value-btn">💰 會員儲值</button>
+    <div class="staff-header-actions">
+    <button id="connect-printer-btn" class="connect-btn" hidden>🖨️ 連接印表機</button>
+    <button id="test-label-btn" class="connect-btn" hidden title="只印一張範例顧客收據（含標誌），不建立訂單">🧾 測試列印</button>
+    <button id="stored-value-btn" class="connect-btn">💰 會員儲值</button>
     <button id="staff-signout-btn" class="signout-btn" type="button">登出</button>
+    </div>
   </header>
+
+  <!-- Per-device switches (localStorage) — see PER-DEVICE SETTINGS in staff.js. -->
+  <div class="staff-settings">
+    <button id="print-switch" class="switch-btn" type="button" role="switch" aria-checked="false">收據列印 <span class="switch-state">關</span></button>
+    <button id="alert-switch" class="switch-btn" type="button" role="switch" aria-checked="true">新訂單提示 <span class="switch-state">開</span></button>
+    <button id="test-chime-btn" class="switch-btn" type="button">🔔 測試提示音</button>
+    <p id="print-backlog-hint" class="staff-hint" hidden></p>
+    <p id="wake-lock-hint" class="staff-hint" hidden>此裝置無法保持螢幕開啟。請到手機設定把「自動鎖定」設為「永不」，螢幕關閉時收不到新訂單。</p>
+  </div>
 
   <div class="columns">
     <section class="column">
@@ -94,6 +123,14 @@
     </section>
   </div>
 
+  <!-- Orders for a later day (Taipei date of pickup_slot). They move to
+       the live columns by themselves on their day. Collapsed by default;
+       like the test section, staff.js never touches `open`. -->
+  <details id="later-orders-section" class="later-orders-section" hidden>
+    <summary class="later-orders-heading">📅 預約訂單（<span id="later-orders-count"></span>）</summary>
+    <div id="col-later" class="order-cards"></div>
+  </details>
+
   <!-- Test orders (is_test = true) — kept out of the three live
        columns and out of auto-print entirely (see refresh()/
        autoPrintPendingOrders() in staff.js), but still checkable here:
@@ -106,7 +143,7 @@
        every 5s refresh() poll instead of snapping back open/closed
        underneath them. Hidden entirely when there's nothing to show. -->
   <details id="test-orders-section" class="test-orders-section" hidden>
-    <summary class="test-orders-heading">🧪 測試訂單（不會自動列印）</summary>
+    <summary class="test-orders-heading">🧪 測試訂單（不會提示，也不會自動列印）</summary>
     <div id="col-test" class="order-cards"></div>
   </details>
 
@@ -178,21 +215,32 @@
   <template id="order-card-template">
     <div class="order-card">
       <div class="order-card-top">
+        <span class="order-pickup"></span>
         <span class="order-id"></span>
-        <span class="order-time"></span>
       </div>
       <div class="order-items"></div>
       <div class="order-note"></div>
-      <div class="order-total"></div>
+      <div class="order-member"></div>
+      <div class="order-discount"></div>
+      <div class="order-sum">
+        <span class="order-payment"></span>
+        <span class="order-total"></span>
+      </div>
+      <div class="order-time"></div>
       <div class="order-actions"></div>
     </div>
   </template>
 
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.117.2/dist/umd/supabase.js"></script>
   <script src="../supabase-config.js?v=20260928-2"></script>
-  <!-- receipt-logo.js must load before print.js (it defines window.RECEIPT_LOGO). If it fails to load, labels print without the logo. -->
-  <script src="../receipt-logo.js?v=20260928"></script>
-  <script src="../print.js?v=20260929"></script>
-  <script src="staff.js?v=20260929"></script>
+  <!-- Inert until 收據列印 is ON: staff.js's loadPrintScripts() loads these
+       in order, reading the src (and ?v=) from here. receipt-logo.js must
+       come first (it defines window.RECEIPT_LOGO); without it, labels print
+       without the logo. Must sit above staff.js. -->
+  <template id="print-scripts">
+    <script src="../receipt-logo.js?v=20260928"></script>
+    <script src="../print.js?v=20260929"></script>
+  </template>
+  <script src="staff.js?v=20261227"></script>
 </body>
 </html>
