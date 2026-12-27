@@ -787,6 +787,25 @@ body {
   margin: 0 16px 8px;
 }
 
+/* The same strip as a button (#line-only-notice). */
+.line-only-notice {
+  display: block;
+  width: calc(100% - 32px);
+  border: none;
+  font-family: inherit;
+  cursor: pointer;
+}
+.line-only-notice[hidden] { display: none; }
+
+/* Links that look like the sheet buttons (#line-only-dialog). */
+a.submit-btn,
+a.close-sheet-btn {
+  display: block;
+  text-align: center;
+  text-decoration: none;
+}
+a.submit-btn[hidden] { display: none; }
+
 /* Live discount preview once a qualifying 飲品 is actually in the cart
    — same .sheet-item-row shape as a normal line, just colored to read
    as a credit rather than a charge. */

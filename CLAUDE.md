@@ -225,6 +225,19 @@ ahead. One row per closed Taipei date; past dates simply stop mattering.
 * Only the changed dates are sent, so two devices can't undo each other.
 * Existing orders are never cancelled; the panel shows how many there are.
 
+## Ordering only inside LINE
+
+The order card can only be sent from LINE's own browser, so outside it the
+customer page is read-only: a notice at the top, and the ＋ buttons and cart
+open a pop-up (`blockedOutsideLine()` in `app.js`) linking to the LIFF page
+and the shop's LINE chat. A computer is told to use a phone.
+
+* A page-level reminder only; `place-order` doesn't enforce it.
+* It also blocks local testing under `npx serve`. To order there, run
+  `liff.isInClient = () => true` in the console.
+* The LINE Login channel must be Published before this goes live to real
+  customers, or nobody without a channel role can order at all.
+
 ## Backend: Supabase
 
 Free-tier Supabase project already created (`lovebreakfastshop`,

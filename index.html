@@ -15,7 +15,7 @@
 <meta name="theme-color" content="#fbefe6" />
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;700;900&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="style.css?v=20261227" />
+<link rel="stylesheet" href="style.css?v=20261227-2" />
 </head>
 <body>
 
@@ -119,6 +119,9 @@
       <button id="member-menu-logout" class="member-menu-item" role="menuitem" type="button">登出</button>
     </div>
   </header>
+
+  <!-- Shown outside LINE, where ordering is blocked — see setUpLineOnly() in app.js. -->
+  <button id="line-only-notice" class="notice-banner closed-notice line-only-notice" type="button" hidden>線上點餐請從LINE開啟，這裡僅供瀏覽菜單。</button>
 
   <!-- 休息日 — see renderClosedNotice() in app.js. -->
   <div id="closed-notice" class="notice-banner closed-notice" role="status" hidden></div>
@@ -268,6 +271,17 @@
     <button id="options-cancel" class="close-sheet-btn">取消</button>
   </section>
 
+  <!-- Ordering only inside LINE — see blockedOutsideLine() in app.js. -->
+  <div id="line-only-backdrop" class="sheet-backdrop" hidden></div>
+  <section id="line-only-dialog" class="checkout-sheet" role="dialog" aria-modal="true" aria-labelledby="line-only-title" hidden>
+    <div class="sheet-handle"></div>
+    <h2 id="line-only-title">請用LINE點餐</h2>
+    <p id="line-only-text"></p>
+    <a id="line-only-open" class="submit-btn">用LINE開啟點餐</a>
+    <a id="line-only-shop" class="close-sheet-btn">開啟樂福的LINE聊天室</a>
+    <button id="line-only-close" class="close-sheet-btn" type="button">繼續看菜單</button>
+  </section>
+
   <!-- Member benefits — opened by tapping #member-pill (app.js:
        openBenefitsCard()). Purely informational plus one action; the
        X and backdrop tap both just close it (closeBenefitsCard()) with
@@ -363,6 +377,6 @@
   <script src="https://static.line-scdn.net/liff/edge/2/sdk.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.117.2/dist/umd/supabase.js"></script>
   <script src="supabase-config.js?v=20260928-2"></script>
-  <script src="app.js?v=20261227-5"></script>
+  <script src="app.js?v=20261227-6"></script>
 </body>
 </html>

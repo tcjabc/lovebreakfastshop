@@ -527,6 +527,7 @@ function renderMenu() {
 // popular row, the open accordion section, and/or search results at
 // the same time), keyed by data-item-id rather than a single id.
 function changeQty(id, delta) {
+  if (delta > 0 && blockedOutsideLine()) return;
   const current = (cart[id] && cart[id].qty) || 0;
   const next = Math.max(0, current + delta);
   if (next === 0) delete cart[id];
@@ -683,6 +684,7 @@ function updateOptionsSubtotal() {
 }
 
 function openOptionsSheet(item) {
+  if (blockedOutsideLine()) return;
   activeOptionsItem = item;
   currentOptionsQty = 1;
   currentSelection = {
@@ -868,6 +870,62 @@ function orderingPausedText() {
   let next = 2;
   while (closedDays.includes(taipeiDateKey(Date.now() + next * 86400000))) next++;
   return `目前暫停接單。下次營業：${taipeiDayLabel(next)}，${taipeiDayLabel(next - 1)} 起可預訂。`;
+}
+
+// ---- Ordering only inside LINE ----
+// liff.sendMessages() (the order card) only works in LINE's own browser,
+// so outside it the menu can be read but nothing can be added. A reminder
+// for customers, not a security check: place-order doesn't enforce it.
+const LINE_ORDER_URL = `https://liff.line.me/${LIFF_ID}`;
+const LINE_SHOP_URL = "https://line.me/R/ti/p/@018voczn";
+
+function isInsideLine() {
+  try {
+    return liff.isInClient(); // works before liff.init()
+  } catch (err) {
+    return /\bLine\//.test(navigator.userAgent); // LINE's SDK didn't load
+  }
+}
+
+function isDesktop() {
+  try {
+    return liff.getOS() === "web";
+  } catch (err) {
+    return !/iPhone|iPad|Android/.test(navigator.userAgent);
+  }
+}
+
+// True (and the pop-up opens) when this page can't take an order.
+function blockedOutsideLine() {
+  if (isInsideLine()) return false;
+  openLineOnlyDialog();
+  return true;
+}
+
+function openLineOnlyDialog() {
+  document.getElementById("line-only-backdrop").hidden = false;
+  document.getElementById("line-only-dialog").hidden = false;
+}
+
+function closeLineOnlyDialog() {
+  document.getElementById("line-only-backdrop").hidden = true;
+  document.getElementById("line-only-dialog").hidden = true;
+}
+
+function setUpLineOnly() {
+  const desktop = isDesktop();
+  const open = document.getElementById("line-only-open");
+  const shop = document.getElementById("line-only-shop");
+  open.href = LINE_ORDER_URL;
+  open.hidden = desktop; // LINE on a computer opens links in an ordinary browser
+  shop.href = LINE_SHOP_URL;
+  document.getElementById("line-only-text").textContent = desktop
+    ? "電腦上無法點餐，請用手機上的LINE開啟點餐頁面。"
+    : "請在LINE裡開啟點餐頁面，訂單明細才能傳到您的聊天室。";
+  document.getElementById("line-only-notice").hidden = isInsideLine();
+  document.getElementById("line-only-notice").addEventListener("click", openLineOnlyDialog);
+  document.getElementById("line-only-close").addEventListener("click", closeLineOnlyDialog);
+  document.getElementById("line-only-backdrop").addEventListener("click", closeLineOnlyDialog);
 }
 
 // The notice under the header, and the cart button's label.
@@ -1212,6 +1270,7 @@ async function sheetDiscountChanged() {
 
 async function openSheet() {
   if (Object.keys(cart).length === 0) return;
+  if (blockedOutsideLine()) return; // a cart restored after a login redirect
   renderClosedNotice();
   if (getAvailablePickupSlots().length === 0) {
     alert(orderingPausedText());
@@ -2827,6 +2886,7 @@ function reloginWithLine() {
 
 function wireUpUI() {
   wireSearchInput();
+  setUpLineOnly();
 
   document.getElementById("cart-bar").addEventListener("click", openSheet);
   document.getElementById("close-sheet").addEventListener("click", closeSheet);
