@@ -15,7 +15,7 @@
 <meta name="theme-color" content="#fbefe6" />
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;700;900&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="staff-style.css?v=20261227-4" />
+<link rel="stylesheet" href="staff-style.css?v=20261228" />
 </head>
 <body>
 
@@ -107,7 +107,7 @@
     <!-- Shop-wide (the shop-settings Edge Function), unlike the two
          per-device switches above: asks for the PIN, see #stamp-panel. -->
     <button id="stamp-switch" class="switch-btn" type="button" aria-haspopup="dialog">集點活動：<span id="stamp-switch-state" class="switch-state">…</span></button>
-    <!-- Shop-wide too: 休息日, see #days-panel. -->
+    <!-- Shop-wide too: 取餐時段, order limit and 休息日, see #days-panel. -->
     <button id="days-switch" class="switch-btn" type="button" aria-haspopup="dialog">接單設定：<span id="days-switch-state" class="switch-state">…</span></button>
     <p id="print-backlog-hint" class="staff-hint" hidden></p>
     <p id="wake-lock-hint" class="staff-hint" hidden>此裝置無法保持螢幕開啟。請到手機設定把「自動鎖定」設為「永不」，螢幕關閉時收不到新訂單。</p>
@@ -233,8 +233,9 @@
     <button id="stamp-submit" class="submit-btn" type="button"></button>
   </section>
 
-  <!-- 休息日 — tap dates, then save with the PIN. The calendar is drawn by
-       renderDaysPanel() (staff.js). -->
+  <!-- 接單設定, three parts: 取餐時段 (one tap saves at once, no PIN), the
+       order limit (PIN), and 休息日 (tap dates, then save with the PIN).
+       Drawn by renderSlots(), renderSlotCap() and renderDaysPanel(). -->
   <div id="days-backdrop" class="sheet-backdrop" hidden></div>
   <section id="days-panel" class="checkout-sheet" hidden aria-label="接單設定">
     <div class="sheet-handle"></div>
@@ -242,6 +243,31 @@
       <h2>接單設定</h2>
       <button id="days-close" type="button" aria-label="關閉">✕</button>
     </div>
+    <h3 class="days-heading">取餐時段</h3>
+    <p class="stamp-panel-text">點一下立即關閉，再點一下恢復接單。紅色為已關閉。</p>
+    <div class="days-quick">
+      <button id="slots-today" class="switch-btn slots-tab" type="button">今天</button>
+      <button id="slots-tomorrow" class="switch-btn slots-tab" type="button">明天</button>
+    </div>
+    <div id="slots-grid" class="slots-grid"></div>
+    <p id="slots-summary" class="stamp-panel-text days-summary" hidden></p>
+    <div id="slots-error" class="sv-error generic" role="alert" hidden></div>
+
+    <h3 class="days-heading">每個時段最多幾筆</h3>
+    <div class="slot-cap-row">
+      <button id="slot-cap-minus" class="switch-btn" type="button" aria-label="減少">−</button>
+      <span id="slot-cap-value" class="slot-cap-value" aria-live="polite"></span>
+      <button id="slot-cap-plus" class="switch-btn" type="button" aria-label="增加">+</button>
+    </div>
+    <p class="stamp-panel-text">每天都適用，直到再次變更。已有的訂單不會取消。</p>
+    <div id="slot-cap-save" hidden>
+      <label class="note-label" for="slot-cap-pin">員工PIN碼</label>
+      <input id="slot-cap-pin" class="note-input" type="password" inputmode="numeric" placeholder="PIN碼" autocomplete="off" />
+      <button id="slot-cap-submit" class="submit-btn" type="button">儲存上限</button>
+    </div>
+    <div id="slot-cap-message" class="sv-error" role="status" hidden></div>
+
+    <h3 class="days-heading">休息日</h3>
     <p class="stamp-panel-text">點選休息的日期，再按儲存。紅色為休息日。</p>
     <div class="days-quick">
       <button id="days-today" class="switch-btn" type="button"></button>
@@ -258,7 +284,7 @@
     <label class="note-label" for="days-pin">員工PIN碼</label>
     <input id="days-pin" class="note-input" type="password" inputmode="numeric" placeholder="PIN碼" autocomplete="off" />
     <div id="days-error" class="sv-error" hidden></div>
-    <button id="days-submit" class="submit-btn" type="button">儲存</button>
+    <button id="days-submit" class="submit-btn" type="button">儲存休息日</button>
   </section>
 
   <!-- 取消訂單 / 未取餐 — confirm, plus the PIN when stored value will be
@@ -309,6 +335,6 @@
     <script src="../receipt-logo.js?v=20260928"></script>
     <script src="../print.js?v=20261227"></script>
   </template>
-  <script src="staff.js?v=20261227-4"></script>
+  <script src="staff.js?v=20261228"></script>
 </body>
 </html>

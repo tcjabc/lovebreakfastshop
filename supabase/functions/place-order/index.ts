@@ -32,10 +32,11 @@
 //       slot_invalid / note_too_long / guest_not_allowed / no_drink /
 //       not_friday / invalid_input
 //   401 auth_invalid          402 insufficient_funds
-//   409 menu_outdated / slot_full / already_redeemed / not_unlocked /
+//   409 menu_outdated / slot_full (also sends slot_cap, the limit used) / already_redeemed / not_unlocked /
 //       stamps_disabled (redeem_stamp sent while the stamp card is
 //       switched off — refused, never silently charged at full price) /
-//       closed_day (staff closed that date; also sends closed_days)
+//       closed_day (staff closed that date; also sends closed_days) /
+//       closed_slot (staff closed that time; also sends closed_slots)
 //   503 auth_unavailable (LINE unreachable)   500 server_error
 //
 // Secrets/env: MENU_URL (the live /menu.json); SUPABASE_URL and
@@ -46,7 +47,7 @@ import { verifyLineTokenClaims, LineTokenVerificationError } from "../_shared/ve
 import { getServiceClient } from "../_shared/supabaseServiceClient.ts";
 import { corsHeaders } from "../_shared/cors.ts";
 import { computeStampProgress, STAMP_QUALIFYING_SPEND } from "../_shared/stampProgress.ts";
-import { loadClosedDays, loadStampSetting } from "../_shared/shopSettings.ts";
+import { loadClosedDays, loadClosedSlots, loadSlotCap, loadStampSetting } from "../_shared/shopSettings.ts";
 import { priceLines, toOrderItems, PricingError, type MenuData, type PricedLine } from "../_shared/pricing.ts";
 import { validatePickupSlot } from "../_shared/pickupSlot.ts";
 import { taipeiDateString } from "../_shared/taipeiWeek.ts";
@@ -295,9 +296,17 @@ Deno.serve(async (req: Request) => {
     // ---- 7. pickup slot ----
     const slot = validatePickupSlot(pickup_slot, menu.rules.pickup);
     if (!slot) return fail(400, "slot_invalid", "That pickup time isn't available");
-    const closedDays = await loadClosedDays(supabase);
+    const [closedDays, closedSlots, savedCap] = await Promise.all([
+      loadClosedDays(supabase),
+      loadClosedSlots(supabase),
+      loadSlotCap(supabase),
+    ]);
+    const slotCap = savedCap ?? menu.rules.pickup.perSlot;
     if (closedDays?.includes(taipeiDateString(slot))) {
       return fail(409, "closed_day", "The shop is closed that day", { closed_days: closedDays });
+    }
+    if (closedSlots?.includes(slot.toISOString())) {
+      return fail(409, "closed_slot", "That pickup time is closed", { closed_slots: closedSlots });
     }
 
     // ---- 8. note ----
@@ -364,14 +373,14 @@ Deno.serve(async (req: Request) => {
       p_redeem_stamp: redeemStamp,
       p_stamp_discount: stampDiscount,
       p_stamp_snapshot: stampSnapshot,
-      p_slot_cap: menu.rules.pickup.perSlot,
+      p_slot_cap: slotCap,
     });
 
     if (error) {
       const mapped = RPC_ERRORS[error.code ?? ""];
       if (mapped) {
         if (error.code === "LB010") console.error("[place-order] place_order rejected input", error);
-        return fail(mapped.status, mapped.code, mapped.error);
+        return fail(mapped.status, mapped.code, mapped.error, mapped.code === "slot_full" ? { slot_cap: slotCap } : {});
       }
       console.error("[place-order] place_order failed", error);
       return fail(500, "server_error", "Could not place the order");

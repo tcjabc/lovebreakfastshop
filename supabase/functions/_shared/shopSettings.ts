@@ -1,14 +1,15 @@
 // ============================================================
 // shopSettings — reads the single shop_settings row
-// (supabase/sql/08_shop_settings.sql) and the closed days
-// (supabase/sql/10_closed_days.sql).
+// (supabase/sql/08_shop_settings.sql), the closed days
+// (supabase/sql/10_closed_days.sql), and the closed pickup times and order
+// limit (supabase/sql/11_slot_controls.sql).
 //
 // loadStampSetting() NEVER throws and never waits long: if the setting
 // can't be read, the stamp card counts as OFF. Rewards must never be the
 // reason an order fails.
 //
-// loadClosedDays() doesn't throw either: null means "couldn't read them",
-// and callers then keep taking orders.
+// loadClosedDays(), loadClosedSlots() and loadSlotCap() don't throw either:
+// they say "couldn't read it", and callers then keep taking orders.
 // ============================================================
 
 import type { SupabaseClient } from "npm:@supabase/supabase-js@2";
@@ -59,5 +60,43 @@ export async function loadClosedDays(supabase: SupabaseClient): Promise<string[]
   } catch (err) {
     console.error("[shopSettings] could not read closed_days — treating every day as open", err);
     return null;
+  }
+}
+
+/** Closed pickup times from now on (UTC ISO strings, in order), or null if they can't be read. */
+export async function loadClosedSlots(supabase: SupabaseClient): Promise<string[] | null> {
+  try {
+    const { data, error } = await supabase
+      .from("closed_slots")
+      .select("slot")
+      .gte("slot", new Date().toISOString())
+      .order("slot", { ascending: true })
+      .abortSignal(AbortSignal.timeout(SETTINGS_TIMEOUT_MS));
+    if (error) throw error;
+    return (data ?? []).map((row: { slot: string }) => new Date(row.slot).toISOString());
+  } catch (err) {
+    console.error("[shopSettings] could not read closed_slots — treating every pickup time as open", err);
+    return null;
+  }
+}
+
+/**
+ * Orders per pickup time. null = not set, use menu.json's perSlot;
+ * undefined = couldn't be read. Its own query, so a missing column can't
+ * take the stamp setting down with it.
+ */
+export async function loadSlotCap(supabase: SupabaseClient): Promise<number | null | undefined> {
+  try {
+    const { data, error } = await supabase
+      .from("shop_settings")
+      .select("slot_cap")
+      .eq("id", true)
+      .abortSignal(AbortSignal.timeout(SETTINGS_TIMEOUT_MS))
+      .maybeSingle();
+    if (error) throw error;
+    return data?.slot_cap ?? null;
+  } catch (err) {
+    console.error("[shopSettings] could not read slot_cap — using menu.json's limit", err);
+    return undefined;
   }
 }

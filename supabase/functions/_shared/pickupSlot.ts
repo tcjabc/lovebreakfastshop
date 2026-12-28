@@ -28,10 +28,10 @@ function clockMinutes(hhmm: string): number {
 }
 
 /**
- * Returns the slot as a Date if valid, otherwise null. `now` is a
- * parameter only so the rule can be tested at fixed times.
+ * A real slot start: on menu.json's grid, on today's or tomorrow's Taipei
+ * date. It may already have passed. Returns it as a Date, otherwise null.
  */
-export function validatePickupSlot(
+export function parseGridSlot(
   iso: unknown,
   rules: MenuRules["pickup"],
   now: number = Date.now()
@@ -48,15 +48,30 @@ export function validatePickupSlot(
   const close = clockMinutes(rules.close);
   if (minutes < open || minutes >= close || (minutes - open) % rules.slotMinutes !== 0) return null;
 
-  // In the future, with the (grace-reduced) lead time.
-  if (slot.getTime() <= now) return null;
-  const leadMinutes = Math.max(0, rules.minLeadMinutes - SLOT_LEAD_GRACE_MINUTES);
-  if (slot.getTime() < now + leadMinutes * 60 * 1000) return null;
-
   // Today or tomorrow (Taipei calendar).
   const dayNumber = (ms: number) => Math.floor((ms + TAIPEI_OFFSET_MS) / DAY_MS);
   const dayDiff = dayNumber(slot.getTime()) - dayNumber(now);
   if (dayDiff < 0 || dayDiff > 1) return null;
+
+  return slot;
+}
+
+/**
+ * Returns the slot as a Date if it can still be ordered for, otherwise
+ * null. `now` is a parameter only so the rule can be tested at fixed times.
+ */
+export function validatePickupSlot(
+  iso: unknown,
+  rules: MenuRules["pickup"],
+  now: number = Date.now()
+): Date | null {
+  const slot = parseGridSlot(iso, rules, now);
+  if (!slot) return null;
+
+  // In the future, with the (grace-reduced) lead time.
+  if (slot.getTime() <= now) return null;
+  const leadMinutes = Math.max(0, rules.minLeadMinutes - SLOT_LEAD_GRACE_MINUTES);
+  if (slot.getTime() < now + leadMinutes * 60 * 1000) return null;
 
   return slot;
 }

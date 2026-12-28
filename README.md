@@ -239,6 +239,15 @@ Run `supabase/sql/10_closed_days.sql`, then deploy `shop-settings`,
 `place-order` and `get-stamp-progress`, then the site. Staff then set
 closed dates with 接單設定 on the staff page (same PIN as 會員儲值).
 
+### Closing pickup times and the order limit
+
+Run `supabase/sql/11_slot_controls.sql`, then deploy `shop-settings` and
+`place-order` (keep JWT verification on), then the site. In 接單設定 staff
+can then close or reopen one pickup time with a tap (no PIN), and change how
+many orders each time takes (same PIN as 會員儲值). Once a limit is saved it
+replaces `perSlot` in `menu.json`; to go back to `perSlot`, run
+`update public.shop_settings set slot_cap = null;`.
+
 ### Cancelling and no-shows
 
 Run `supabase/sql/09_close_order.sql`, then deploy `close-order` (keep JWT
@@ -624,10 +633,11 @@ yourself, and this was set up directly.
 
 Slot start times are 6:00–8:45 Asia/Taipei in 15-minute steps (12/day,
 `SLOT_LENGTH_MINUTES`/`PICKUP_WINDOW_START_HOUR`/`PICKUP_WINDOW_END_HOUR`
-in `app.js`), capped at `MAX_ORDERS_PER_SLOT` (6) orders each. The
+in `app.js`), capped at `perSlot` in `menu.json` (6) orders each, or the
+limit staff saved in 接單設定. Times staff closed are shown as 暫停接單. The
 picker offers today's remaining slots (earliest = now + 30min, rounded
 up to the next 15-minute mark) if any are left before the window
-closes, otherwise tomorrow's full list — see `getAvailablePickupSlots()`.
+closes and staff haven't closed them all, otherwise tomorrow's full list — see `getAvailablePickupSlots()`.
 Submitting calls `reserve_pickup_slot()` first, before anything else in
 the order sequence (stamp redemption, stored-value spend, the insert
 itself) — a slot that fills between selection and submit shows a clear

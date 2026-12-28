@@ -701,6 +701,12 @@ body {
   color: var(--amber);
 }
 
+/* Saved. */
+.sv-error.saved {
+  background: var(--color-accent-soft);
+  color: var(--color-text);
+}
+
 .stamp-panel-text {
   margin: 0;
   font-size: 15.5px;
@@ -708,7 +714,91 @@ body {
   white-space: pre-line;
 }
 
-/* 休息日 calendar (#days-panel) */
+/* 接單設定 (#days-panel): 取餐時段, order limit, 休息日 calendar */
+.days-heading {
+  margin: 24px 0 6px;
+  font-size: 17px;
+  font-weight: 900;
+}
+
+.sv-panel-header + .days-heading {
+  margin-top: 0;
+}
+
+.slots-tab[aria-pressed="true"] {
+  border-color: var(--color-text);
+  background: var(--color-text);
+  color: white;
+}
+
+.slots-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.slot-btn {
+  min-height: 64px;
+  padding: 6px 4px;
+  border: 1.5px solid var(--clay-line);
+  border-radius: 10px;
+  background: white;
+  color: var(--color-text);
+  font-family: inherit;
+  font-weight: 700;
+  cursor: pointer;
+  touch-action: manipulation; /* no double-tap zoom when tapping quickly */
+}
+
+.slot-time {
+  display: block;
+  font-size: 18px;
+  font-weight: 900;
+}
+
+.slot-count {
+  display: block;
+  font-size: 13.5px;
+}
+
+.slot-btn[aria-pressed="true"] {
+  border-color: var(--color-primary);
+  background: var(--color-primary);
+  color: white;
+}
+
+.slot-btn[aria-busy="true"] {
+  opacity: 0.6;
+}
+
+.slot-btn:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+.slot-cap-row {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+}
+
+.slot-cap-row .switch-btn {
+  min-width: 64px;
+  font-size: 22px;
+}
+
+.slot-cap-value {
+  min-width: 2em;
+  font-size: var(--text-glance);
+  font-weight: 900;
+  text-align: center;
+}
+
+.slot-cap-row + .stamp-panel-text {
+  margin-top: 8px;
+}
+
 .days-quick,
 .days-month {
   display: flex;

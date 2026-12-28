@@ -185,8 +185,8 @@ phone and the shop tablet can be set differently:
   retryable auth error as a failed poll, not a sign-out. 30s without a
   successful poll shows 連線中斷，可能漏單.
 * **集點活動 and 接單設定 are the exceptions: shop-wide, not per device**
-  (see "集點活動 switch" and "Closed days" below). Both ask for the
-  Supabase `STAFF_PIN`.
+  (see "集點活動 switch", "Closed days" and "Closed pickup times" below). All
+  ask for the Supabase `STAFF_PIN`, except closing a pickup time.
 * The screen is held on with the Wake Lock API; if refused, a hint says
   to turn off auto-lock. A locked phone does NOT alert.
 
@@ -225,6 +225,29 @@ ahead. One row per closed Taipei date; past dates simply stop mattering.
 * Only the changed dates are sent, so two devices can't undo each other.
 * Existing orders are never cancelled; the panel shows how many there are.
 
+## Closed pickup times and the order limit (`closed_slots`, `slot_cap`)
+
+Also in 接單設定, shop-wide, through `shop-settings`.
+
+* **取餐時段:** one tap closes or reopens a pickup time today or tomorrow,
+  saved at once. **Staff sign-in, no PIN**, on purpose: it's for a rush.
+  `close_slots`/`open_slots` are wanted states, never a toggle.
+* **每個時段最多幾筆:** `shop_settings.slot_cap`, 1–30, every day, with the
+  `STAFF_PIN`. Null means `perSlot` in `menu.json`; once set, changing
+  `perSlot` does nothing. Lowering it cancels nothing.
+* **`place-order`** refuses a closed time (409 `closed_slot`) and sends
+  `slot_cap` with `slot_full`, so an old page can't keep offering a full time.
+  A retry of a saved order still returns it.
+* **If either can't be read, or the SQL isn't there, orders are still
+  accepted** with `perSlot`. `slot_cap` has its own query so it can't break
+  the stamp setting; keep it out of `readShopSettings()`.
+* **Customer page:** closed times stay listed as （暫停接單）. A day whose
+  remaining times are all closed counts as closed; one that's only full
+  doesn't. A customer whose time goes is moved to the next one after it.
+* **Staff page:** counts are `pickup_slots.taken`, so test orders are
+  included. `slotEpoch` stops an older read undoing a tap; send every
+  `shop-settings` call through `callShopSettings()`.
+
 ## Ordering only inside LINE
 
 The order card can only be sent from LINE's own browser, so outside it the
@@ -241,10 +264,10 @@ and the shop's LINE chat. A computer is told to use a phone.
 ## Backend: Supabase
 
 Free-tier Supabase project already created (`lovebreakfastshop`,
-Asia-Pacific/Tokyo region). Eleven tables as of this writing: `orders`,
+Asia-Pacific/Tokyo region). Twelve tables as of this writing: `orders`,
 `feature_flags`, `members`, `favorites`, `stored_value_accounts`,
 `stored_value_transactions`, `stamp_redemptions`, `shop_settings`,
-`closed_days`, `pickup_slots`, and
+`closed_days`, `closed_slots`, `pickup_slots`, and
 `daily_order_counters`. **Most of the schema (columns/types/defaults)
 and RLS policies live in README.md — "Set up Supabase" (Step 6),
 "Feature flags," "Members + test-order flagging," "Stored Value,"
@@ -300,10 +323,11 @@ one read:**
   below.
 
 * `shop_settings`: one row of shop-wide settings, also **zero
-  policies**. The public learns only `stamps_enabled`, through the
+  policies**. The public learns only `stamps_enabled` and `slot_cap`, through the
   `shop-settings` Edge Function — see "集點活動 switch" below.
-* `closed_days`: also **zero policies**; read and changed only through
-  `shop-settings` — see "Closed days" above.
+* `closed_days`, `closed_slots`: also **zero policies**; read and changed
+  only through `shop-settings` — see "Closed days" and "Closed pickup
+  times" above.
 
 Two related SQL-level changes landed in the same cutover:
 `reserve_pickup_slot()`/`next_daily_order_number()` had `EXECUTE`
@@ -321,7 +345,7 @@ the now-`uuid` column.
 
 **All SQL for this project is hand-run, never applied automatically.**
 Every change lives as a numbered file in `supabase/sql/` (`00`
-through `10` as of this writing) — drafted here, reviewed in chat, then
+through `11` as of this writing) — drafted here, reviewed in chat, then
 run manually by the project owner in the Supabase SQL editor. See
 `supabase/sql/README.md` for what each file does and the safe run
 order.
@@ -362,7 +386,7 @@ someone else's identity being spoofed. Two shared helpers in
   the token's fault), never treated the same as a genuinely bad token.
 * **`verifyStaffPin.ts`** — for the staff-initiated functions
   (`topup-stored-value`, `get-stored-value-balance-staff`,
-  changing `shop-settings`, and refunds in `close-order`): staff have
+  changing `shop-settings` other than pickup times, and refunds in `close-order`): staff have
   no LINE identity of their own, so these gate on the `STAFF_PIN`
   Edge Function secret instead, compared with a constant-time check
   (never `===`) so response timing can't leak the PIN a character at a
@@ -636,7 +660,7 @@ or LINE Touch NFC (fine to mention as a manual fallback option)
 (`SUPABASE\_URL`, `SUPABASE\_ANON\_KEY`) — `staff.js` and `app.js` both
 reference these directly
 * Don't add RLS policies to `stored_value_accounts`,
-`stored_value_transactions`, `stamp_redemptions`, `shop_settings`, or `closed_days`, and
+`stored_value_transactions`, `stamp_redemptions`, `shop_settings`, `closed_days`, or `closed_slots`, and
 don't write to them directly from client code — the zero-policy/service-role/Edge-
 Function pattern is what makes these safe to hold real money and
 redemption state; see "Server-side identity verification" above

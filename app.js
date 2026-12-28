@@ -738,7 +738,7 @@ function confirmAddOptions() {
 // Set from menu.json's rules.pickup by applyPickupRules() (called from
 // loadMenu()) — 15 / 6 / 06:00 / 09:00 / 30 as of this writing.
 let SLOT_LENGTH_MINUTES = null;
-let MAX_ORDERS_PER_SLOT = null; // display only (已滿); place-order enforces the real cap server-side
+let MAX_ORDERS_PER_SLOT = null; // unless staff set another limit (slotCap); display only (已滿), place-order enforces it
 let PICKUP_WINDOW_START_MINUTES = null; // minutes after Taipei midnight, e.g. 06:00 → 360
 let PICKUP_WINDOW_END_MINUTES = null; // exclusive, so at 09:00 the last slot starts 8:45
 let PICKUP_MIN_LEAD_MINUTES = null;
@@ -808,11 +808,19 @@ function buildSlotsForDay(taipeiDay) {
 // has any remaining slots (window not yet reached, mid-window, or
 // already closed for the day) all fall out of the same >= filter below
 // rather than needing separate cases for each.
-// Closed days (休息日) are skipped, so the list is empty when neither day
-// can be ordered for.
+// Closed days (休息日) are skipped, and so is a day whose remaining times
+// staff have all closed, so the list is empty when neither day can be
+// ordered for. A day that is only full is still shown.
 function getAvailablePickupSlots() {
-  const today = taipeiNowParts();
-  const todaySlots = buildSlotsForDay(today);
+  const canOrder = (slots) => slots.length > 0 && !isClosedDay(slots[0]) && !slots.every(isClosedSlot);
+  const remainingToday = remainingSlotsToday();
+  if (canOrder(remainingToday)) return remainingToday;
+  const tomorrowSlots = buildSlotsForDay(addTaipeiDays(taipeiNowParts(), 1));
+  return canOrder(tomorrowSlots) ? tomorrowSlots : [];
+}
+
+function remainingSlotsToday() {
+  const todaySlots = buildSlotsForDay(taipeiNowParts());
 
   const earliestMs = Date.now() + PICKUP_MIN_LEAD_MINUTES * 60 * 1000;
   const shifted = new Date(earliestMs + PICKUP_TAIPEI_OFFSET_MS);
@@ -822,33 +830,53 @@ function getAvailablePickupSlots() {
       PICKUP_TAIPEI_OFFSET_MS
   );
 
-  const remainingToday = todaySlots.filter((slot) => slot.getTime() >= earliestSlot.getTime());
-  if (remainingToday.length > 0 && !isClosedDay(remainingToday[0])) return remainingToday;
-
-  return buildSlotsForDay(addTaipeiDays(today, 1)).filter((slot) => !isClosedDay(slot));
+  return todaySlots.filter((slot) => slot.getTime() >= earliestSlot.getTime());
 }
 
-// ---- 休息日 (closed days) ----
-// Taipei dates "YYYY-MM-DD" from shop-settings; staff set them on the staff
-// page. Empty until known, and a failed read keeps the last known list:
-// ordering never waits for it, and place-order refuses closed days anyway.
-let closedDays = [];
+// ---- 接單設定: closed days, closed pickup times, order limit ----
+// From shop-settings; staff set them on the staff page. Nothing is closed
+// until known, and a failed read keeps what was last known: ordering never
+// waits for it, and place-order enforces all three anyway.
+let closedDays = []; // Taipei dates "YYYY-MM-DD"
+let closedSlots = []; // UTC ISO strings, like Date.toISOString()
+let slotCap = null; // null = menu.json's perSlot
 
 function isClosedDay(slotDate) {
   return closedDays.includes(taipeiDateKey(slotDate.getTime()));
 }
 
-function setClosedDays(days) {
-  if (days.join() === closedDays.join()) return;
-  closedDays = days;
-  renderClosedNotice();
-  // Mid-submit, the place-order response decides what the customer is told.
-  if (!orderSubmitting) sheetClosedDaysChanged();
+function isClosedSlot(slotDate) {
+  return closedSlots.includes(slotDate.toISOString());
 }
 
-// The checkout sheet is open and the days changed: move the customer to a
-// day that's open, or close the sheet if there is none. The cart stays.
-async function sheetClosedDaysChanged() {
+function maxOrdersPerSlot() {
+  return slotCap ?? MAX_ORDERS_PER_SLOT;
+}
+
+// Everything the settings decide, to notice a change.
+function orderingSettingsKey() {
+  return JSON.stringify([closedDays, closedSlots, slotCap]);
+}
+
+// Takes in whatever a shop-settings or place-order answer says about them.
+function readOrderingSettings(result) {
+  if (Array.isArray(result.closed_days)) closedDays = result.closed_days;
+  if (Array.isArray(result.closed_slots)) closedSlots = result.closed_slots;
+  if (result.slot_cap !== undefined) slotCap = result.slot_cap;
+}
+
+function setOrderingSettings(result) {
+  const before = orderingSettingsKey();
+  readOrderingSettings(result);
+  if (orderingSettingsKey() === before) return;
+  renderClosedNotice();
+  // Mid-submit, the place-order response decides what the customer is told.
+  if (!orderSubmitting) sheetOrderingSettingsChanged();
+}
+
+// The checkout sheet is open and the settings changed: move the customer to
+// a time that's open, or close the sheet if there is none. The cart stays.
+async function sheetOrderingSettingsChanged() {
   if (document.getElementById("checkout-sheet").hidden || awaitingOrderRetry()) return;
   if (getAvailablePickupSlots().length === 0) {
     closeSheet();
@@ -864,7 +892,8 @@ function taipeiDayLabel(offset) {
   return formatPickupSlotLabel(taipeiDateTime(year, month, day, 0, 0)).split(" ").slice(0, 2).join(" ");
 }
 
-// Only used when today is over or closed and tomorrow is closed. Orders open
+// Only used when today is over or closed and tomorrow is closed (the day
+// itself, or all of its pickup times). Orders open
 // the day before the next open day, as always.
 function orderingPausedText() {
   let next = 2;
@@ -932,8 +961,14 @@ function setUpLineOnly() {
 function renderClosedNotice() {
   const paused = getAvailablePickupSlots().length === 0;
   const todayClosed = closedDays.includes(taipeiDateKey());
+  const remainingToday = remainingSlotsToday();
+  const todayPaused = remainingToday.length > 0 && remainingToday.every(isClosedSlot);
   const el = document.getElementById("closed-notice");
-  el.textContent = paused ? orderingPausedText() : todayClosed ? `今天休息，可預訂 ${taipeiDayLabel(1)} 取餐。` : "";
+  el.textContent = paused
+    ? orderingPausedText()
+    : todayClosed || todayPaused
+      ? `${todayClosed ? "今天休息" : "今天暫停接單"}，可預訂 ${taipeiDayLabel(1)} 取餐。`
+      : "";
   el.hidden = !el.textContent;
   document.getElementById("cart-cta").textContent = paused ? "暫停接單" : "查看訂單";
 }
@@ -946,7 +981,7 @@ function renderClosedNotice() {
 function isChosenSlotStillAcceptable(slotDate) {
   const now = Date.now();
   const slotMs = slotDate.getTime();
-  if (slotMs <= now || isClosedDay(slotDate)) return false;
+  if (slotMs <= now || isClosedDay(slotDate) || isClosedSlot(slotDate)) return false;
   const leadMinutes = Math.max(0, PICKUP_MIN_LEAD_MINUTES - PICKUP_LEAD_GRACE_MINUTES);
   if (slotMs < now + leadMinutes * 60 * 1000) return false;
   const dayNumber = (ms) => Math.floor((ms + PICKUP_TAIPEI_OFFSET_MS) / 86400000);
@@ -1005,16 +1040,17 @@ async function getPickupSlotTakenCounts(slots) {
 // openSheet() (fresh: first available slot selected), every
 // PICKUP_REFRESH_MS while the sheet is open, and after a slot_full /
 // slot_invalid rejection from place-order (both with keepSelection).
-// Full slots are shown, not hidden — disabled + labeled 已滿, so a
-// returning customer sees why a time they remember is gone rather than
-// it silently not being there. If every candidate is full, the select
+// Full and closed slots are shown, not hidden — disabled + labeled 已滿 or
+// 暫停接單, so a returning customer sees why a time they remember is gone
+// rather than it silently not being there. If no candidate can be chosen, the select
 // ends up with no valid value at all, which submitOrder() checks for.
 //
 // keepSelection: keep the customer's current choice while the server
 // would still accept it (isChosenSlotStillAcceptable() — it stays in
 // the list even after it drops out of the normal offering, thanks to
-// the grace window) and it isn't full. Otherwise auto-select the next
-// available slot and say so under the picker.
+// the grace window) and it isn't full or closed. Otherwise auto-select the
+// next available slot after it (the earliest one if there's none later) and
+// say so under the picker.
 async function renderPickupSlotSection({ keepSelection = false } = {}) {
   const select = document.getElementById("pickup-slot-select");
   const previousIso = keepSelection ? select.value : "";
@@ -1025,26 +1061,29 @@ async function renderPickupSlotSection({ keepSelection = false } = {}) {
       candidates.unshift(previous); // still valid server-side — keep offering it
     }
   }
-  const closedBefore = closedDays;
+  const settingsBefore = orderingSettingsKey();
   const takenByMs = await getPickupSlotTakenCounts(candidates);
-  if (closedDays !== closedBefore) return renderPickupSlotSection({ keepSelection }); // changed meanwhile: start again
+  if (orderingSettingsKey() !== settingsBefore) return renderPickupSlotSection({ keepSelection }); // changed meanwhile: start again
 
   select.innerHTML = "";
   let firstAvailableValue = null;
+  let nextAvailableValue = null; // the first one after the customer's own choice
   let previousStillAvailable = false;
   candidates.forEach((slot) => {
     const iso = slot.toISOString();
     const taken = takenByMs.get(slot.getTime()) || 0;
-    const full = taken >= MAX_ORDERS_PER_SLOT;
+    const closed = isClosedSlot(slot);
+    const unavailable = closed || taken >= maxOrdersPerSlot();
 
     const option = document.createElement("option");
     option.value = iso;
-    option.textContent = formatPickupSlotLabel(slot) + (full ? "（已滿）" : "");
-    option.disabled = full;
+    option.textContent = formatPickupSlotLabel(slot) + (closed ? "（暫停接單）" : unavailable ? "（已滿）" : "");
+    option.disabled = unavailable;
     select.appendChild(option);
 
-    if (!full && firstAvailableValue === null) firstAvailableValue = iso;
-    if (!full && previousIso && new Date(previousIso).getTime() === slot.getTime()) previousStillAvailable = true;
+    if (!unavailable && firstAvailableValue === null) firstAvailableValue = iso;
+    if (!unavailable && previousIso && nextAvailableValue === null && iso > previousIso) nextAvailableValue = iso;
+    if (!unavailable && previousIso && new Date(previousIso).getTime() === slot.getTime()) previousStillAvailable = true;
   });
 
   const noteEl = document.getElementById("pickup-slot-note");
@@ -1052,9 +1091,10 @@ async function renderPickupSlotSection({ keepSelection = false } = {}) {
     select.value = new Date(previousIso).toISOString();
     return;
   }
-  if (firstAvailableValue) select.value = firstAvailableValue;
-  if (previousIso && firstAvailableValue) {
-    const chosen = new Date(firstAvailableValue);
+  const newValue = nextAvailableValue || firstAvailableValue;
+  if (newValue) select.value = newValue;
+  if (previousIso && newValue) {
+    const chosen = new Date(newValue);
     const sameDay =
       formatPickupSlotLabel(chosen).split(" ")[0] === formatPickupSlotLabel(new Date(previousIso)).split(" ")[0];
     // HH:MM normally; the full date label if it moved to another day,
@@ -1083,7 +1123,7 @@ function startPickupSlotRefresh() {
   pickupRefreshTimer = setInterval(async () => {
     if (pickupRefreshInFlight || orderSubmitting || awaitingOrderRetry()) return;
     pickupRefreshInFlight = true;
-    loadStampSetting(); // also brings the closed days
+    loadStampSetting(); // also brings the closed days and times, and the limit
     try {
       await renderPickupSlotSection({ keepSelection: true });
     } finally {
@@ -1287,7 +1327,7 @@ async function openSheet() {
   document.getElementById("sheet-backdrop").hidden = false;
   document.getElementById("checkout-sheet").hidden = false;
   startPickupSlotRefresh();
-  loadStampSetting(); // not awaited: moves the customer to an open day if one was just closed
+  loadStampSetting(); // not awaited: moves the customer to an open time if theirs was just closed
 }
 
 function closeSheet() {
@@ -1848,11 +1888,11 @@ async function renderMemberPicksRow() {
 let stampsEnabled = false;
 let stampSettingReady = Promise.resolve();
 
-// Reads the closed days too (setClosedDays()). A failed read keeps the
+// Reads the rest of shop-settings too (setOrderingSettings()). A failed read keeps the
 // last known state.
 async function loadStampSetting() {
   const result = await callEdgeFunction("shop-settings", {});
-  if (result.ok && Array.isArray(result.closed_days)) setClosedDays(result.closed_days);
+  if (result.ok) setOrderingSettings(result);
   if (result.ok && typeof result.stamps_enabled === "boolean") setStampsEnabled(result.stamps_enabled);
   else console.warn("[Stamp] could not read shop-settings — keeping", stampsEnabled, result);
 }
@@ -2422,7 +2462,7 @@ async function submitOrder() {
 
   const selectedSlotIso = document.getElementById("pickup-slot-select").value;
   if (!selectedSlotIso) {
-    // Every candidate slot was full when renderPickupSlotSection() last
+    // Every candidate slot was full or closed when renderPickupSlotSection() last
     // ran — nothing to reserve against.
     alert("目前無可預約的取餐時段，請稍後再試");
     return;
@@ -2750,6 +2790,7 @@ async function handlePlaceOrderFailure(result, lineKeys) {
       return;
 
     case "slot_full":
+      readOrderingSettings(result); // the limit may just have been lowered
       alert(`該取餐時段已額滿，請重新選擇取餐時間。${ORDER_NOT_CHARGED}`);
       await renderPickupSlotSection({ keepSelection: true }); // full slot now disabled; next one auto-selected with a note
       return;
@@ -2762,7 +2803,7 @@ async function handlePlaceOrderFailure(result, lineKeys) {
 
     // Staff closed that day after this page loaded.
     case "closed_day":
-      if (Array.isArray(result.closed_days)) closedDays = result.closed_days;
+      readOrderingSettings(result);
       renderClosedNotice();
       if (getAvailablePickupSlots().length === 0) {
         closeSheet();
@@ -2772,6 +2813,19 @@ async function handlePlaceOrderFailure(result, lineKeys) {
       alert(`當天休息，請重新選擇取餐時間。${ORDER_NOT_CHARGED}`);
       document.getElementById("pickup-slot-note").hidden = true;
       await renderPickupSlotSection();
+      return;
+
+    // Staff closed that pickup time after this page last looked.
+    case "closed_slot":
+      readOrderingSettings(result);
+      renderClosedNotice();
+      if (getAvailablePickupSlots().length === 0) {
+        closeSheet();
+        alert(`${orderingPausedText()}${ORDER_NOT_CHARGED}`);
+        return;
+      }
+      alert(`該取餐時段已暫停接單，請確認新的取餐時間後再送出。${ORDER_NOT_CHARGED}`);
+      await renderPickupSlotSection({ keepSelection: true }); // moves to the next open time, with a note
       return;
 
     case "insufficient_funds":

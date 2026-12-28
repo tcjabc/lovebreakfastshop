@@ -25,6 +25,7 @@ every write in one transaction.
 | `08_shop_settings.sql` | Single-row `shop_settings` table: the shop-wide 集點活動 switch (`stamps_enabled`, default false, and `stamps_enabled_at`). RLS on, zero policies. Ends with a read-only check. | **Whole file in one run, before** deploying `shop-settings`/`place-order`/`get-stamp-progress`. Running it twice never resets the switch. |
 | `09_close_order.sql` | `close_order()` for 取消訂單/未取餐 (refund, pickup place and stamp drink in one transaction; service role only) and a trigger that makes both states final. Stops without changes if `orders.status` already has a check constraint. Ends with a read-only check. | **Whole file in one run, before** deploying `close-order`. Safe to run twice. |
 | `10_closed_days.sql` | `closed_days` table (休息日): one row per date the shop takes no orders for. RLS on, zero policies. Ends with a read-only check. | **Whole file in one run, before** deploying `shop-settings`/`place-order`. Safe to run twice; never clears saved dates. |
+| `11_slot_controls.sql` | `closed_slots` table (pickup times staff have closed; RLS on, zero policies) and `shop_settings.slot_cap` (orders per pickup time, 1–30; null = menu.json's `perSlot`). Ends with a read-only check. | **Whole file in one run, after 08 and before** deploying `shop-settings`/`place-order`. Safe to run twice; never resets saved values. |
 
 ## Run order
 

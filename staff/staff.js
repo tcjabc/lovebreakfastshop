@@ -158,10 +158,11 @@ async function handleStaffSignOut() {
   showLogin("已登出。");
 }
 
-// Shop info from /menu.json (the dashboard only needs shopInfo — orders
-// carry their own item names/prices). null until loadShopInfo()
+// Shop info and pickup rules from /menu.json (orders carry their own item
+// names/prices). null until loadShopInfo()
 // resolves, or if it failed; the order queue works either way.
 let SHOP_INFO = null;
+let PICKUP_RULES = null; // menu.json's rules.pickup, for 接單設定
 // Receipt header when shopInfo didn't load — a literal, not read from
 // menu.json, precisely because it's only used when that fetch failed.
 // Every character is in print.js's GB18030_TABLE.
@@ -175,6 +176,7 @@ async function loadShopInfo() {
     const data = await res.json();
     if (!data || !data.shopInfo) throw new Error("menu.json has no shopInfo");
     SHOP_INFO = data.shopInfo;
+    PICKUP_RULES = (data.rules && data.rules.pickup) || null;
     nameEl.textContent = SHOP_INFO.name;
   } catch (err) {
     console.error("[Menu] failed to load menu.json", err);
@@ -1073,6 +1075,7 @@ async function refreshOnce() {
   renderOrders(latestOrders, latestTestOrders);
   loadNoShowCounts(orders); // not awaited: the queue never waits for it
   autoPrintPendingOrders(latestOrders); // test orders are never auto-printed
+  if (!document.getElementById("days-panel").hidden) loadSlotCounts(); // only updates the numbers on the buttons
 }
 
 function renderOrders(liveOrders, testOrders) {
@@ -1690,7 +1693,7 @@ function applyStampSetting(result) {
 }
 
 async function loadStampSetting() {
-  const result = await callStoredValueFunction("shop-settings", {});
+  const result = await callShopSettings({});
   applyClosedDays(result);
   return applyStampSetting(result);
 }
@@ -1738,7 +1741,7 @@ async function submitStampSetting() {
   const btn = document.getElementById("stamp-submit");
   if (btn.disabled) return;
   btn.disabled = true;
-  const result = await callStoredValueFunction("shop-settings", { pin, stamps_enabled: stampTarget });
+  const result = await callShopSettings({ pin, stamps_enabled: stampTarget });
   btn.disabled = false;
   if (result.ok) {
     applyStampSetting(result);
@@ -1777,22 +1780,39 @@ function formatDayKey(key) {
   return `${d.getUTCMonth() + 1}/${d.getUTCDate()} (${WEEKDAY_LABELS[d.getUTCDay()]})`;
 }
 
-// A failed read keeps the last known dates.
+// Takes in the closed days, closed pickup times and order limit from any
+// shop-settings answer. A failed read keeps what was last known.
 function applyClosedDays(result) {
   if (result.ok && Array.isArray(result.closed_days)) closedDays = result.closed_days;
+  applySlotSettings(result);
+  renderOrderingState();
+  return Boolean(result.ok && Array.isArray(result.closed_days));
+}
+
+// The 接單設定 button on the main page.
+function renderOrderingState() {
   const stateEl = document.getElementById("days-switch-state");
   const today = Boolean(closedDays && closedDays.includes(todayKey()));
   const tomorrow = Boolean(closedDays && closedDays.includes(todayKey(1)));
-  stateEl.textContent =
-    closedDays === null ? "無法讀取" : today && tomorrow ? "今明休息" : today ? "今天休息" : tomorrow ? "明天休息" : "正常接單";
-  stateEl.classList.toggle("on", today || tomorrow);
-  return Boolean(result.ok && Array.isArray(result.closed_days));
+  const closedToday = today ? 0 : slotsForDay(0).filter((ms) => ms > Date.now() && isSlotClosed(ms)).length;
+  const parts = [];
+  if (today && tomorrow) parts.push("今明休息");
+  else if (today) parts.push("今天休息");
+  if (closedToday) parts.push(`今天關閉 ${closedToday} 個時段`);
+  if (tomorrow && !today) parts.push("明天休息");
+  stateEl.textContent = closedDays === null ? "無法讀取" : parts.join("，") || "正常接單";
+  stateEl.classList.toggle("on", parts.length > 0);
 }
 
 async function openDaysPanel() {
   const btn = document.getElementById("days-switch");
   btn.disabled = true;
-  const [result, orders] = await Promise.all([callStoredValueFunction("shop-settings", {}), fetchOrders()]);
+  const [result, orders] = await Promise.all([
+    callShopSettings({}),
+    fetchOrders(),
+    loadSlotCounts(),
+    PICKUP_RULES ? null : loadShopInfo(), // menu.json didn't load at page load
+  ]);
   btn.disabled = false;
   applyStampSetting(result);
   if (!applyClosedDays(result)) {
@@ -1811,6 +1831,10 @@ async function openDaysPanel() {
   daysMonth = { year: now.getUTCFullYear(), month: now.getUTCMonth() };
   document.getElementById("days-pin").value = "";
   document.getElementById("days-error").hidden = true;
+  slotsDay = slotsForDay(0).some((ms) => ms > Date.now()) ? 0 : 1; // tomorrow once today's times are over
+  document.getElementById("slots-error").hidden = true;
+  resetSlotCapDraft();
+  renderSlots();
   renderDaysPanel();
   document.getElementById("days-backdrop").hidden = false;
   document.getElementById("days-panel").hidden = false;
@@ -1887,6 +1911,7 @@ function renderDaysPanel() {
 
 function hideDaysPanel() {
   document.getElementById("days-pin").value = "";
+  resetSlotCapDraft();
   document.getElementById("days-backdrop").hidden = true;
   document.getElementById("days-panel").hidden = true;
   maybeReloadForUpdate();
@@ -1894,7 +1919,7 @@ function hideDaysPanel() {
 
 function dismissDaysPanel() {
   const { close, open } = daysChanges();
-  if ((close.length || open.length) && !confirm("變更尚未儲存，確定要離開嗎？")) return;
+  if ((close.length || open.length || slotCapDraft !== null) && !confirm("變更尚未儲存，確定要離開嗎？")) return;
   hideDaysPanel();
 }
 
@@ -1916,7 +1941,7 @@ async function submitDays() {
   daysSaving = true;
   const btn = document.getElementById("days-submit");
   btn.disabled = true;
-  const result = await callStoredValueFunction("shop-settings", { pin, close_days: close, open_days: open });
+  const result = await callShopSettings({ pin, close_days: close, open_days: open });
   daysSaving = false;
   btn.disabled = false;
   if (result.ok) {
@@ -1934,6 +1959,260 @@ function moveDaysMonth(step) {
   daysMonth = { year: d.getUTCFullYear(), month: d.getUTCMonth() };
   renderDaysPanel();
 }
+
+// ============================================================
+// 取餐時段 — SHOP-WIDE. One tap closes a pickup time or reopens it, saved
+// at once with the staff sign-in (no PIN: it's for a rush). And the order
+// limit per pickup time, for every day, which does take the PIN.
+//
+// Times are epoch ms here. A tap shows at once from slotSaving; a read that
+// started before a tap or a save must not undo it, so every shop-settings
+// call remembers slotEpoch and its slots and limit are ignored if that has
+// moved on.
+// ============================================================
+const SLOT_CAP_MAX = 30; // same as shop-settings' MAX_SLOT_CAP
+let closedSlots = null; // Set of closed times; null = not known yet
+let slotCap; // saved limit; null = menu.json's perSlot; undefined = not known yet
+let slotCounts = null; // time → places used; null = not known yet
+let slotEpoch = 0;
+const slotSaving = new Map(); // time → true (closing) / false (reopening)
+let slotsDay = 0; // 0 = 今天, 1 = 明天
+let slotCapDraft = null; // unsaved limit
+let slotCapSaving = false;
+
+async function callShopSettings(payload, token) {
+  const epoch = slotEpoch;
+  const result = await callStoredValueFunction("shop-settings", payload, token);
+  return { ...result, slotsStale: epoch !== slotEpoch };
+}
+
+function applySlotSettings(result) {
+  if (!result.ok || result.slotsStale) return;
+  if (Array.isArray(result.closed_slots)) closedSlots = new Set(result.closed_slots.map((iso) => Date.parse(iso)));
+  if (result.slot_cap !== undefined) slotCap = result.slot_cap;
+  if (!document.getElementById("days-panel").hidden) renderSlots();
+}
+
+function isSlotClosed(ms) {
+  return slotSaving.has(ms) ? slotSaving.get(ms) : Boolean(closedSlots && closedSlots.has(ms));
+}
+
+function currentSlotCap() {
+  return slotCap ?? (PICKUP_RULES ? PICKUP_RULES.perSlot : null);
+}
+
+// Every pickup time of today (0) or tomorrow (1), on menu.json's grid.
+function slotsForDay(offset) {
+  if (!PICKUP_RULES) return [];
+  const minutes = (hhmm) => {
+    const [h, m] = hhmm.split(":").map(Number);
+    return h * 60 + m;
+  };
+  const midnight = (taipeiDayNumber(Date.now()) + offset) * 86400000 - TAIPEI_OFFSET_MS;
+  const slots = [];
+  for (let m = minutes(PICKUP_RULES.open); m < minutes(PICKUP_RULES.close); m += PICKUP_RULES.slotMinutes) {
+    slots.push(midnight + m * 60000);
+  }
+  return slots;
+}
+
+// Places used per pickup time, test orders included. pickup_slots is the
+// public count the customer page shows 已滿 from, read the same way. A
+// failed read keeps the last numbers.
+async function loadSlotCounts() {
+  const from = (taipeiDayNumber(Date.now()) * 86400000) - TAIPEI_OFFSET_MS;
+  const iso = (ms) => encodeURIComponent(new Date(ms).toISOString());
+  try {
+    const res = await fetch(
+      `${SUPABASE_URL}/rest/v1/pickup_slots?select=slot,taken&slot=gte.${iso(from)}&slot=lt.${iso(from + 2 * 86400000)}`,
+      { headers: { apikey: SUPABASE_ANON_KEY }, cache: "no-store", signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) }
+    );
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    slotCounts = new Map((await res.json()).map((row) => [Date.parse(row.slot), row.taken]));
+  } catch (err) {
+    console.error("[Slots] could not read the order counts", err);
+  }
+  if (!document.getElementById("days-panel").hidden) renderSlots();
+}
+
+// Updates the buttons in place and only builds them when the list of times
+// changes, so a refresh can't swallow a tap.
+function renderSlots() {
+  const now = Date.now();
+  const slots = closedSlots ? slotsForDay(slotsDay) : [];
+  const cap = currentSlotCap();
+  document.getElementById("slots-today").setAttribute("aria-pressed", String(slotsDay === 0));
+  document.getElementById("slots-tomorrow").setAttribute("aria-pressed", String(slotsDay === 1));
+
+  const grid = document.getElementById("slots-grid");
+  if (grid.dataset.slots !== slots.join()) {
+    grid.dataset.slots = slots.join();
+    grid.replaceChildren(
+      ...slots.map((ms) => {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "slot-btn";
+        btn.dataset.slot = ms;
+        btn.innerHTML = '<span class="slot-time"></span><span class="slot-count"></span>';
+        btn.querySelector(".slot-time").textContent = formatTime(ms);
+        btn.addEventListener("click", () => toggleSlot(ms));
+        return btn;
+      })
+    );
+  }
+
+  let ordersInClosed = 0;
+  for (const btn of grid.children) {
+    const ms = Number(btn.dataset.slot);
+    const past = ms <= now;
+    const saving = slotSaving.has(ms);
+    const closed = isSlotClosed(ms) && !past;
+    const count = slotCounts ? slotCounts.get(ms) || 0 : null;
+    if (closed) ordersInClosed += count || 0;
+    btn.disabled = past;
+    btn.setAttribute("aria-pressed", String(closed));
+    btn.setAttribute("aria-busy", String(saving));
+    btn.querySelector(".slot-count").textContent = saving
+      ? "儲存中…"
+      : closed
+        ? `已關閉${count ? `・${count} 筆` : ""}`
+        : `${count ?? "–"}/${cap ?? "–"}${!past && count !== null && cap !== null && count >= cap ? " 已滿" : ""}`;
+  }
+
+  const lines = [];
+  if (!closedSlots) lines.push("⚠️ 目前無法讀取取餐時段，請關閉後再試。");
+  else if (!slots.length) lines.push("⚠️ 菜單載入失敗，無法顯示取餐時段。");
+  if (closedDays && closedDays.includes(todayKey(slotsDay))) {
+    lines.push(`${slotsDay ? "明天" : "今天"}是休息日，所有時段都不接單。`);
+  }
+  if (ordersInClosed) lines.push(`⚠️ 已關閉的時段有 ${ordersInClosed} 筆訂單，不會自動取消。`);
+  const summary = document.getElementById("slots-summary");
+  summary.textContent = lines.join("\n");
+  summary.hidden = !lines.length;
+  renderSlotCap();
+}
+
+async function toggleSlot(ms) {
+  if (slotSaving.has(ms) || ms <= Date.now()) return;
+  const close = !isSlotClosed(ms);
+  const errorEl = document.getElementById("slots-error");
+  errorEl.hidden = true;
+  slotSaving.set(ms, close);
+  slotEpoch++;
+  renderSlots();
+
+  let result = { ok: false, code: "network" };
+  let saved = false;
+  try {
+    if (await ensureStaffSession()) {
+      const { data } = await staffClient.auth.getSession();
+      const change = { [close ? "close_slots" : "open_slots"]: [new Date(ms).toISOString()] };
+      result = await withTimeout(callShopSettings(change, data.session.access_token));
+    }
+    saved = result.ok;
+    // No clear answer: it may have been saved all the same, so look.
+    if (!saved && (result.code === "network" || result.code === "db_error")) {
+      const now = await withTimeout(callShopSettings({}));
+      saved = Boolean(now.ok && now.closed_slots && now.closed_slots.some((iso) => Date.parse(iso) === ms) === close);
+    }
+  } catch (err) {
+    console.error("[Slots] could not save", err);
+  }
+
+  slotSaving.delete(ms);
+  slotEpoch++;
+  if (saved && closedSlots) {
+    if (close) closedSlots.add(ms);
+    else closedSlots.delete(ms);
+  }
+  if (!saved) {
+    errorEl.textContent =
+      result.code === "not_staff"
+        ? "⚠️ 登入已失效，請登出後重新登入"
+        : `⚠️ ${formatTime(ms)} 未能${close ? "關閉" : "恢復接單"}，請檢查網路後再點一次`;
+    errorEl.hidden = false;
+    errorEl.scrollIntoView({ block: "nearest" });
+  }
+  renderSlots();
+  renderOrderingState();
+}
+
+function withTimeout(promise) {
+  return Promise.race([
+    promise,
+    new Promise((resolve) => setTimeout(() => resolve({ ok: false, code: "network" }), FETCH_TIMEOUT_MS)),
+  ]);
+}
+
+function showSlotsDay(offset) {
+  slotsDay = offset;
+  document.getElementById("slots-error").hidden = true;
+  renderSlots();
+}
+
+function resetSlotCapDraft() {
+  slotCapDraft = null;
+  document.getElementById("slot-cap-pin").value = "";
+  document.getElementById("slot-cap-message").hidden = true;
+}
+
+function renderSlotCap() {
+  const cap = slotCapDraft ?? currentSlotCap();
+  document.getElementById("slot-cap-value").textContent = cap ?? "–";
+  document.getElementById("slot-cap-minus").disabled = slotCapSaving || cap === null || cap <= 1;
+  document.getElementById("slot-cap-plus").disabled = slotCapSaving || cap === null || cap >= SLOT_CAP_MAX;
+  document.getElementById("slot-cap-submit").disabled = slotCapSaving;
+  document.getElementById("slot-cap-save").hidden = slotCapDraft === null;
+}
+
+function showSlotCapMessage(kind, message) {
+  const el = document.getElementById("slot-cap-message");
+  el.className = `sv-error ${kind}`;
+  el.textContent = message;
+  el.hidden = false;
+}
+
+function stepSlotCap(step) {
+  const next = (slotCapDraft ?? currentSlotCap()) + step;
+  slotCapDraft = next === currentSlotCap() ? null : next;
+  document.getElementById("slot-cap-message").hidden = true;
+  renderSlotCap();
+}
+
+async function submitSlotCap() {
+  if (slotCapSaving || slotCapDraft === null) return;
+  const pin = document.getElementById("slot-cap-pin").value.trim();
+  if (!pin) return showSlotCapMessage("generic", "請輸入PIN碼");
+
+  document.getElementById("slot-cap-message").hidden = true;
+  slotCapSaving = true;
+  document.getElementById("slot-cap-submit").textContent = "儲存中…";
+  slotEpoch++;
+  renderSlotCap();
+  const result = await withTimeout(callShopSettings({ pin, slot_cap: slotCapDraft }));
+  slotCapSaving = false;
+  document.getElementById("slot-cap-submit").textContent = "儲存上限";
+  slotEpoch++;
+  if (result.ok) {
+    slotCap = result.slot_cap;
+    resetSlotCapDraft();
+    showSlotCapMessage("saved", `已儲存：每個時段最多 ${slotCap} 筆`);
+  } else if (result.code === "invalid_pin") {
+    showSlotCapMessage("pin", "PIN碼錯誤");
+  } else {
+    showSlotCapMessage("generic", "⚠️ 無法確認是否已儲存，請再按一次儲存"); // repeating it is safe
+  }
+  renderSlots();
+}
+
+document.getElementById("slots-today").addEventListener("click", () => showSlotsDay(0));
+document.getElementById("slots-tomorrow").addEventListener("click", () => showSlotsDay(1));
+document.getElementById("slot-cap-minus").addEventListener("click", () => stepSlotCap(-1));
+document.getElementById("slot-cap-plus").addEventListener("click", () => stepSlotCap(1));
+document.getElementById("slot-cap-submit").addEventListener("click", submitSlotCap);
+document.getElementById("slot-cap-pin").addEventListener("keydown", (e) => {
+  if (e.key === "Enter") submitSlotCap();
+});
 
 document.getElementById("days-switch").addEventListener("click", openDaysPanel);
 document.getElementById("days-close").addEventListener("click", dismissDaysPanel);
