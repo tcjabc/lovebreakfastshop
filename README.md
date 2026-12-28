@@ -24,7 +24,10 @@ still there as a field, just unused by design now. No other file
 needs to change for a menu update, but **every price/option change must
 bump `version`**, and option/add-on `id`s must never be renamed or
 reused (they're stored in customers' carts) — see the file's own
-`_notes`. Also update `shopInfo.name` to the real shop name.
+`_notes`. The 蛋奶素 and 熱門 badges come from an item's optional
+`tags` (`"veg"`, `"popular"`), never from its name; the 熱門商品 row
+shows the first popular item of each category. `DOCS/menu-extracted.md`
+says how the shop's printed menu maps to this file. Also update `shopInfo.name` to the real shop name.
 
 ## Step 2 — Host the files
 

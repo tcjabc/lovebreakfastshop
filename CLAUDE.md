@@ -30,7 +30,7 @@ NOT work for `staff/index.html` — WebUSB requires a secure context
 |File|Purpose|
 |-|-|
 |`index.html` / `app.js` / `style.css`|Customer-facing ordering app (opens in LIFF)|
-|`menu.json`|Single source of truth for menu data, prices, option/add-on ids, shop info, and the stamp-card/pickup-window rules — edited directly, no admin UI; fetched at runtime by `app.js` and `staff.js` (replaced `menu.js`). Any price/option change must bump its `version`; see its `_notes`|
+|`menu.json`|Single source of truth for menu data, prices, option/add-on ids, shop info, and the stamp-card/pickup-window rules — edited directly, no admin UI; fetched at runtime by `app.js` and `staff.js` (replaced `menu.js`). Any price/option change must bump its `version`; see its `_notes`. Follows the shop's printed menu (PDF, 2026.02.10): see `DOCS/menu-extracted.md`. 蛋奶素/熱門 come from an item's `tags`, never its name|
 |`staff/index.html` / `staff/staff.js` / `staff/staff-style.css`|Staff dashboard for a phone or tablet, with or without a printer: order queue (待處理/製作中/可取餐/預約訂單), new-order alert, optional printing (see "Staff dashboard: per-device behaviour" below) — moved from repo-root `staff.html`/`staff.js`/`staff-style.css` into `staff/` alongside the PIN gate (see "Staff dashboard PIN gate" below)|
 |`receipt-logo.js`|GENERATED: the black-and-white logo printed at the top of the customer label only, as pre-converted 1-bit ESC/POS raster rows (320 dots wide, base64) from `assets/logo-receipts-source.bmp`. Loaded before `print.js` on the staff page; if it's missing, labels print without it|
 |`print.js`|ESC/POS receipt building (separate kitchen ticket + customer label documents) + WebUSB printer connection (Chrome-on-Android only)|

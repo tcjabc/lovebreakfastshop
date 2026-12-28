@@ -215,7 +215,8 @@ function lineUnitPrice(item, selection) {
 // refers to thickness/options/add-ons this item actually offers in the
 // current menu.json.
 function isValidSelection(item, selection) {
-  if (selection == null) return !itemHasOptions(item);
+  // place-order refuses any selection on an item without options.
+  if (selection == null || !itemHasOptions(item)) return selection == null && !itemHasOptions(item);
   if (typeof selection !== "object") return false;
 
   const hasThickness = item.priceThick != null;
@@ -287,16 +288,16 @@ function lineId(itemId, selection) {
 // Menu rendering
 // ------------------------------------------------------------
 
-// Items transcribed from the board carry certain tags as literal
-// suffixes on the name — "(素)" for vegetarian, "(熱門)"/"(熱門?)" for
-// popular — rather than dedicated data fields. This and an earlier
-// pass aren't allowed to touch menu data, so both are derived from
-// that existing text instead of adding real fields.
-function parseItemTags(name) {
-  const isVeg = /\(素\)/.test(name);
-  const isPopular = /\(熱門\??\)/.test(name);
-  const displayName = name.replace(/\s*\((素|熱門\??)\)\s*/g, " ").trim();
-  return { displayName, isVeg, isPopular };
+// menu.json's optional "tags" on an item: "veg" and "popular".
+function hasTag(item, tag) {
+  return (item.tags || []).includes(tag);
+}
+
+function tagBadgesHtml(item) {
+  return (
+    (hasTag(item, "veg") ? `<span class="item-badge">蛋奶素</span>` : "") +
+    (hasTag(item, "popular") ? `<span class="item-badge popular-badge">熱門</span>` : "")
+  );
 }
 
 // Wires the +/− (or customize) handlers for one item's stepper —
@@ -355,13 +356,12 @@ function buildItemRow(item) {
   const priceLabel = item.priceThin != null
     ? `NT$${item.priceThin}${item.priceThick != null ? "起" : ""}`
     : `NT$${item.price}`;
-  const { displayName, isVeg } = parseItemTags(item.name);
 
   const row = document.createElement("div");
   row.className = "menu-item";
   row.innerHTML = `
     <div class="item-info">
-      <div class="item-name">${displayName}${isVeg ? `<span class="item-badge veg-badge">蛋奶素</span>` : ""}</div>
+      <div class="item-name">${item.name}${tagBadgesHtml(item)}</div>
       <div class="item-name-en">${item.nameEn}</div>
       <div class="item-price">${priceLabel}</div>
       ${hasOptions ? `<div class="item-customize-hint">可客製化</div>` : ""}
@@ -377,19 +377,22 @@ function buildItemRow(item) {
 // Builds one compact card for the horizontally-scrolling 熱門商品 row —
 // same text/button components as buildItemRow, different container.
 // Also reused as-is for #member-picks-row (我的最愛/常買推薦) — see
-// renderMemberPicksRow() below.
+// renderMemberPicksRow() below. Shows the category because names like
+// 生菜肉排 repeat across categories.
 function buildPopularCard(item) {
   const hasOptions = itemHasOptions(item);
   const priceLabel = item.priceThin != null
     ? `NT$${item.priceThin}${item.priceThick != null ? "起" : ""}`
     : `NT$${item.price}`;
-  const { displayName, isVeg } = parseItemTags(item.name);
 
   const card = document.createElement("div");
   card.className = "popular-card";
   card.innerHTML = `
     <div class="popular-card-header">
-      <div class="item-name">${displayName}${isVeg ? `<span class="item-badge veg-badge">蛋奶素</span>` : ""}</div>
+      <div class="item-name">
+        <div class="item-category">${findItemCategory(item.id)}</div>
+        ${item.name}${tagBadgesHtml(item)}
+      </div>
       ${favStarHtml(item)}
     </div>
     <div class="item-price">${priceLabel}</div>
@@ -401,8 +404,8 @@ function buildPopularCard(item) {
 }
 
 // True once renderPopularRow() has run and found at least one item —
-// used to keep the row hidden in browse mode too when there's nothing
-// tagged (熱門)/(熱門?) in the current menu data.
+// used to keep the row hidden in browse mode too when nothing in
+// menu.json is tagged "popular".
 let hasPopularItems = false;
 
 function renderPopularRow() {
@@ -410,12 +413,8 @@ function renderPopularRow() {
   const row = document.getElementById("popular-row");
   row.innerHTML = "";
 
-  const popularItems = [];
-  MENU.forEach((category) => {
-    category.items.forEach((item) => {
-      if (parseItemTags(item.name).isPopular) popularItems.push(item);
-    });
-  });
+  // Only the first of each category: every popular item would be too many.
+  const popularItems = MENU.map((category) => category.items.find((item) => hasTag(item, "popular"))).filter(Boolean);
 
   hasPopularItems = popularItems.length > 0;
   wrap.hidden = !hasPopularItems;
@@ -471,7 +470,7 @@ function renderBrowseList() {
 }
 
 // Flat, ungrouped list of every item whose name matches the query
-// (case-insensitive substring, ignoring the (素)/(熱門) suffixes).
+// (case-insensitive substring).
 function renderSearchResults(query) {
   const list = document.getElementById("menu-list");
   list.innerHTML = "";
@@ -480,8 +479,7 @@ function renderSearchResults(query) {
   const matches = [];
   MENU.forEach((category) => {
     category.items.forEach((item) => {
-      const { displayName } = parseItemTags(item.name);
-      if (displayName.toLowerCase().includes(q)) matches.push(item);
+      if (item.name.toLowerCase().includes(q)) matches.push(item);
     });
   });
 
