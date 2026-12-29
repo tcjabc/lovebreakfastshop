@@ -51,6 +51,7 @@ const FEED_LINES_BEFORE_CUT = 5;
 // text printed as different-but-valid Chinese characters rather than
 // pure garbage. Sending pre-encoded GB18030 bytes instead fixes that.
 const GB18030_TABLE = {
+  "｜": [0xa3, 0xfc],
   "、": [0xa1, 0xa2],
   "。": [0xa1, 0xa3],
   "「": [0xa1, 0xb8],
@@ -686,7 +687,15 @@ function buildKitchenTicketModel(order) {
     // history). Splitting shrinks each line's own text, which fixes
     // the common case; it doesn't guarantee either line individually
     // fits 24 columns — see displayWidth()/CHARS_PER_LINE.
-    lines.push({ text: `${item.name} x${item.qty}`, align: "left", bold: true, size: "large" });
+    // A name too long for one line gets its quantity on the next, so the
+    // printer can't break in the middle of it.
+    const name = orderLineName(item);
+    if (displayWidth(`${name} x${item.qty}`) <= CHARS_PER_LINE / 2) {
+      lines.push({ text: `${name} x${item.qty}`, align: "left", bold: true, size: "large" });
+    } else {
+      lines.push({ text: name, align: "left", bold: true, size: "large" });
+      lines.push({ text: `  x${item.qty}`, align: "left", bold: true, size: "large" });
+    }
     if (item.modifiers) {
       // Indented one level in (2 spaces, not a tab — ESC/POS tab stops
       // aren't guaranteed configured on this printer) so it visually
@@ -854,7 +863,7 @@ function buildCustomerLabelModel(order, { withLogo = false } = {}) {
   // configured on this printer).
   order.items.forEach((item) => {
     lines.push({
-      text: padColumns(`${item.name} x${item.qty}`, `$${item.subtotal}`, CHARS_PER_LINE),
+      text: padColumns(`${orderLineName(item)} x${item.qty}`, `$${item.subtotal}`, CHARS_PER_LINE),
       align: "left",
       bold: false,
       size: "normal",

@@ -10,7 +10,7 @@
 //   orders — the member's last 20 NON-test orders, newest first, with
 //     only what buildOrderHistoryItem() shows: created_at, status, total,
 //     stamp_discount, payment_method, and items trimmed to
-//     { name, modifiers, qty }.
+//     { name, category, modifiers, qty }.
 //   frequent_item_ids — up to 5 item ids, computed exactly as app.js's
 //     old getFrequentlyBoughtItemIds() did: across ALL the member's
 //     orders (test ones included — it's their own recommendations, not
@@ -45,7 +45,7 @@ function fail(status: number, code: string, error: string) {
   return json({ ok: false, code, error }, status);
 }
 
-type OrderItem = { id?: string; name?: string; modifiers?: string; qty?: number };
+type OrderItem = { id?: string; name?: string; category?: string; modifiers?: string; qty?: number };
 
 Deno.serve(async (req: Request) => {
   if (req.method === "OPTIONS") {
@@ -104,7 +104,7 @@ Deno.serve(async (req: Request) => {
       total: o.total,
       stamp_discount: o.stamp_discount,
       payment_method: o.payment_method,
-      items: ((o.items as OrderItem[]) || []).map((i) => ({ name: i.name, modifiers: i.modifiers, qty: i.qty })),
+      items: ((o.items as OrderItem[]) || []).map((i) => ({ name: i.name, category: i.category, modifiers: i.modifiers, qty: i.qty })),
     }));
 
     // (b) frequently bought — all orders (test included), same algorithm as the old client code.

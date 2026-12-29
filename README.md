@@ -26,7 +26,9 @@ bump `version`**, and option/add-on `id`s must never be renamed or
 reused (they're stored in customers' carts) — see the file's own
 `_notes`. The 蛋奶素 and 熱門 badges come from an item's optional
 `tags` (`"veg"`, `"popular"`), never from its name; the 熱門商品 row
-shows the first popular item of each category. `DOCS/menu-extracted.md`
+shows the first popular item of each category. Each category's `short`
+is the name shown in front of its items on orders and tickets
+(吐司｜招牌肉排蛋). `DOCS/menu-extracted.md`
 says how the shop's printed menu maps to this file. Also update `shopInfo.name` to the real shop name.
 
 ## Step 2 — Host the files

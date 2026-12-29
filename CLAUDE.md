@@ -510,6 +510,20 @@ hidden/toggle bugs appear elsewhere, check for this same pattern
 first: does the element's own CSS rule set `display` unconditionally
 without a paired `[hidden]` override?
 
+## Category on order lines
+
+32 item names repeat across categories (招牌肉排蛋 is a 吐司, a 漢堡 and a
+滿福堡), so every order line is shown as `吐司｜招牌肉排蛋`: staff cards,
+kitchen ticket, customer label, checkout sheet, LINE card, order history.
+
+* The short name is each category's `short` in `menu.json`. `place-order`
+  saves it as `category` on each `orders.items` line (`toOrderItems()`).
+* `orderLineName()` in `supabase-config.js` builds the text for both apps.
+  Never show a line's `name` on its own.
+* Orders from before 2026-12-28 have no category and show the name alone.
+* On the kitchen ticket, a name too long for one line gets its quantity on
+  the next line.
+
 ## Receipt printing: GB18030 encoding + daily order numbers
 
 Two related fixes landed together in commits `b6b1723`/`ab661d0`

@@ -523,7 +523,7 @@ function buildCard(order) {
   order.items.forEach((item) => {
     const line = document.createElement("div");
     line.className = "order-item";
-    line.textContent = `${item.name} x${item.qty}`;
+    line.textContent = `${orderLineName(item)} x${item.qty}`;
     itemsEl.appendChild(line);
     if (item.modifiers) {
       const mods = document.createElement("div");
@@ -991,10 +991,10 @@ function sampleLabelData() {
     shopName: SHOP_INFO ? SHOP_INFO.name : RECEIPT_FALLBACK_SHOP_NAME,
     shortId: "000",
     items: [
-      { name: "肉排總匯", modifiers: "+加起司", qty: 1, subtotal: 90 },
-      { name: "脆薯", modifiers: "", qty: 2, subtotal: 60 },
+      { category: "漢堡", name: "生菜肉排蛋", modifiers: "+加起司", qty: 1, subtotal: 80 },
+      { category: "點心", name: "脆薯", modifiers: "", qty: 2, subtotal: 60 },
     ],
-    total: 150,
+    total: 140,
     note: "測試列印，非訂單",
     time: formatTime(new Date().toISOString()),
     paymentMethod: "cash_on_pickup",

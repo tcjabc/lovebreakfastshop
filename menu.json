@@ -1,10 +1,11 @@
 {
-  "version": "2026-12-28.1",
+  "version": "2026-12-28.2",
   "_notes": [
     "Single source of truth for the menu, prices, and pricing/pickup rules. Fetched at runtime by index.html/app.js and staff/index.html/staff.js (and, later, by the server-side place-order Edge Function) — replaces the old menu.js.",
     "ANY change to a price, option, add-on, item id, option/add-on id, or rule MUST bump \"version\".",
     "Option and add-on \"id\"s are stable keys stored in customers' carts (and later sent to the server) — never rename or reuse one for a different meaning; add a new id instead. Display order is array order; a \"single\" group's FIRST option is its default.",
     "Item fields: id, name, nameEn (unused by design — all display text is Chinese-only, leave \"\"), then EITHER price OR priceThin/priceThick. priceThin/priceThick is used instead of price for items with a bread-thickness choice whose price delta isn't flat across items; priceThick: null means that item doesn't offer a thick option at all (no thickness picker is shown). modifierGroups references entries in the top-level modifierGroups by id; addons are checkboxes on that item. Extras (cheeseLettuce / cheeseOnly / lettuceOnly / cheeseEgg, 蛋餅類's 起司 and 生菜, 甜甜Der's 棉花糖) are listed per item: only what the printed menu has a box for.",
+    "Category fields: category is the menu heading. short is what order lines show in front of the item name (吐司｜招牌肉排蛋), because names repeat across categories; it is saved with each order, so keep it short enough for the kitchen ticket.",
     "tags (optional): \"veg\" shows the 蛋奶素 badge; \"popular\" shows the 熱門 badge, and the first popular item of each category also gets a card in the 熱門商品 row. Never put a tag in the name: names are printed on receipts and saved with orders.",
     "SOURCE: the shop's printed menu (PDF, 2026.02.10), checked item by item on 2026-12-28 — see DOCS/menu-extracted.md for how its boxes and highlights map to this file, and the few places this file differs on purpose.",
     "modifierGroups.submarineSauce: not one of the originally-built sample groups — added because 潛艇堡 (submarine sandwich) needs a sauce choice and none of the existing groups fit.",
@@ -94,6 +95,7 @@
   "menu": [
     {
       "category": "吐司類",
+      "short": "吐司",
       "items": [
         {"id": "ts-01", "name": "肉排總匯", "nameEn": "", "price": 80, "tags": ["popular"]},
         {"id": "ts-02", "name": "招牌肉排蛋", "nameEn": "", "price": 55, "tags": ["popular"]},
@@ -121,6 +123,7 @@
     },
     {
       "category": "蛋餅類",
+      "short": "蛋餅",
       "items": [
         {"id": "eg-01", "name": "招牌肉排", "nameEn": "", "price": 55, "modifierGroups": ["eggPancakeBase"], "tags": ["popular"]},
         {"id": "eg-02", "name": "起司肉排", "nameEn": "", "price": 65, "modifierGroups": ["eggPancakeBase"], "addons": [{"id": "lettuce", "label": "生菜", "price": 10}], "tags": ["popular"]},
@@ -150,6 +153,7 @@
     },
     {
       "category": "墨西哥捲餅",
+      "short": "捲餅",
       "items": [
         {"id": "wr-01", "name": "莎莎醬肉排", "nameEn": "", "price": 70, "modifierGroups": ["cheeseEgg"], "tags": ["popular"]},
         {"id": "wr-02", "name": "莎莎醬義式漢堡肉", "nameEn": "", "price": 70, "modifierGroups": ["cheeseEgg"], "tags": ["popular"]},
@@ -161,6 +165,7 @@
     },
     {
       "category": "可頌類",
+      "short": "可頌",
       "items": [
         {"id": "cr-01", "name": "生菜肉排", "nameEn": "", "price": 75, "modifierGroups": ["cheeseEgg"], "tags": ["popular"]},
         {"id": "cr-02", "name": "洋蔥肉排", "nameEn": "", "price": 75, "modifierGroups": ["cheeseEgg"], "tags": ["popular"]},
@@ -180,6 +185,7 @@
     },
     {
       "category": "漢堡類",
+      "short": "漢堡",
       "items": [
         {"id": "bg-01", "name": "招牌肉排蛋", "nameEn": "", "price": 60, "tags": ["popular"]},
         {"id": "bg-02", "name": "生菜肉排蛋", "nameEn": "", "price": 70, "modifierGroups": ["cheeseOnly"], "tags": ["popular"]},
@@ -194,6 +200,7 @@
     },
     {
       "category": "滿福堡",
+      "short": "滿福堡",
       "items": [
         {"id": "mf-01", "name": "招牌肉排蛋", "nameEn": "", "price": 60},
         {"id": "mf-02", "name": "生菜肉排蛋", "nameEn": "", "price": 70, "modifierGroups": ["cheeseOnly"]},
@@ -209,6 +216,7 @@
     },
     {
       "category": "法式類",
+      "short": "法式",
       "items": [
         {"id": "ft-01", "name": "招牌肉排", "nameEn": "", "priceThin": 60, "priceThick": null},
         {"id": "ft-02", "name": "花生醬肉排", "nameEn": "", "priceThin": 70, "priceThick": null},
@@ -221,6 +229,7 @@
     },
     {
       "category": "貝果類",
+      "short": "貝果",
       "items": [
         {"id": "bgl-01", "name": "生菜肉排", "nameEn": "", "price": 75, "modifierGroups": ["cheeseEgg"], "tags": ["popular"]},
         {"id": "bgl-02", "name": "花生醬肉排", "nameEn": "", "price": 75, "modifierGroups": ["cheeseEgg"], "tags": ["popular"]},
@@ -238,6 +247,7 @@
     },
     {
       "category": "甜甜Der",
+      "short": "甜甜Der",
       "items": [
         {"id": "sd-01", "name": "榛果可可醬", "nameEn": "", "priceThin": 25, "priceThick": 30, "addons": [{"id": "marshmallow", "label": "棉花糖", "price": 10}]},
         {"id": "sd-02", "name": "顆粒花生", "nameEn": "", "priceThin": 20, "priceThick": 25, "addons": [{"id": "marshmallow", "label": "棉花糖", "price": 10}]},
@@ -252,6 +262,7 @@
     },
     {
       "category": "軟法類",
+      "short": "軟法",
       "items": [
         {"id": "sb-01", "name": "生菜肉排", "nameEn": "", "price": 70, "modifierGroups": ["cheeseEgg"]},
         {"id": "sb-02", "name": "義式漢堡肉", "nameEn": "", "price": 70, "modifierGroups": ["cheeseEgg"]},
@@ -262,6 +273,7 @@
     },
     {
       "category": "沙拉類",
+      "short": "沙拉",
       "items": [
         {"id": "sl-01", "name": "輕食生菜肉排沙拉", "nameEn": "", "price": 60},
         {"id": "sl-02", "name": "泰式雞肉沙拉", "nameEn": "", "price": 55}
@@ -269,6 +281,7 @@
     },
     {
       "category": "潛艇堡",
+      "short": "潛艇堡",
       "items": [
         {"id": "sm-01", "name": "招牌肉排", "nameEn": "", "price": 65, "modifierGroups": ["submarineSauce"]},
         {"id": "sm-02", "name": "德式香腸", "nameEn": "", "price": 60, "modifierGroups": ["submarineSauce"]}
@@ -276,12 +289,14 @@
     },
     {
       "category": "鐵板麵",
+      "short": "鐵板麵",
       "items": [
         {"id": "np-01", "name": "特調鐵板麵", "nameEn": "", "price": 55, "modifierGroups": ["noodleSpice"], "addons": [{"id": "fried_egg_soft", "label": "荷包蛋（半熟）", "price": 10}, {"id": "fried_egg_well_done", "label": "荷包蛋（全熟）", "price": 10}, {"id": "pork_patty", "label": "手作肉排", "price": 30}, {"id": "kimchi", "label": "黃金泡菜", "price": 20}, {"id": "extra_noodles", "label": "加麵", "price": 10}]}
       ]
     },
     {
       "category": "點心 / 炸物類",
+      "short": "點心",
       "items": [
         {"id": "sn-01", "name": "熱狗 (3條)", "nameEn": "", "price": 20},
         {"id": "sn-02", "name": "脆薯", "nameEn": "", "price": 30},
@@ -302,6 +317,7 @@
     },
     {
       "category": "飲品",
+      "short": "飲品",
       "items": [
         {"id": "dr-01", "name": "美式咖啡（12oz）", "nameEn": "", "price": 45, "modifierGroups": ["hotCold"]},
         {"id": "dr-02", "name": "拿鐵（12oz）", "nameEn": "", "price": 60, "modifierGroups": ["hotCold"]},

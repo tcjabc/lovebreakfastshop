@@ -350,8 +350,9 @@ function wireFavStar(container, item) {
 }
 
 // Builds one full-width item row — used for both the accordion's
-// category content and the flat search-results list.
-function buildItemRow(item) {
+// category content and the flat search-results list, which passes the
+// category to show because names repeat.
+function buildItemRow(item, category = null) {
   const hasOptions = itemHasOptions(item);
   const priceLabel = item.priceThin != null
     ? `NT$${item.priceThin}${item.priceThick != null ? "起" : ""}`
@@ -361,6 +362,7 @@ function buildItemRow(item) {
   row.className = "menu-item";
   row.innerHTML = `
     <div class="item-info">
+      ${category ? `<div class="item-category">${category}</div>` : ""}
       <div class="item-name">${item.name}${tagBadgesHtml(item)}</div>
       <div class="item-name-en">${item.nameEn}</div>
       <div class="item-price">${priceLabel}</div>
@@ -479,7 +481,7 @@ function renderSearchResults(query) {
   const matches = [];
   MENU.forEach((category) => {
     category.items.forEach((item) => {
-      if (item.name.toLowerCase().includes(q)) matches.push(item);
+      if (item.name.toLowerCase().includes(q)) matches.push([item, category.category]);
     });
   });
 
@@ -491,7 +493,7 @@ function renderSearchResults(query) {
     return;
   }
 
-  matches.forEach((item) => list.appendChild(buildItemRow(item)));
+  matches.forEach(([item, category]) => list.appendChild(buildItemRow(item, category)));
 }
 
 function wireSearchInput() {
@@ -1256,7 +1258,7 @@ async function renderSheetCart() {
     row.className = "sheet-item-row";
     row.innerHTML = `
       <span>
-        ${item.name} × ${line.qty}
+        ${orderLineName({ name: item.name, category: findItemShortCategory(item.id) })} × ${line.qty}
         ${desc ? `<br><span class="sheet-item-mods">${desc}</span>` : ""}
       </span>
       <span class="sheet-item-right">
@@ -1353,7 +1355,8 @@ function updateNoteCount() {
 function buildOrderMessage(saved, note) {
   const lines = [`📋 新訂單`, ``];
   saved.items.forEach((item) => {
-    const label = item.modifiers ? `${item.name}（${item.modifiers}）` : item.name;
+    const name = orderLineName(item);
+    const label = item.modifiers ? `${name}（${item.modifiers}）` : name;
     lines.push(`${label} x${item.qty} — NT$${item.subtotal}`);
   });
   if (saved.stamp_discount) lines.push(`集點折抵 -NT$${saved.stamp_discount}`);
@@ -1416,7 +1419,7 @@ function buildOrderFlexMessage(saved, note, pickupTimeText, { withLogo = true } 
     contents: [
       {
         type: "text",
-        text: item.modifiers ? `${item.name}（${item.modifiers}）x${item.qty}` : `${item.name} x${item.qty}`,
+        text: item.modifiers ? `${orderLineName(item)}（${item.modifiers}）x${item.qty}` : `${orderLineName(item)} x${item.qty}`,
         size: "sm",
         color: "#2b211c",
         flex: 4,
@@ -1932,6 +1935,12 @@ function findItemCategory(itemId) {
   return null;
 }
 
+// The same short name place-order saves with the order.
+function findItemShortCategory(itemId) {
+  const cat = MENU.find((c) => c.items.some((i) => i.id === itemId));
+  return cat ? cat.short || cat.category : null;
+}
+
 // The drink line (menu.json rules.stamp.drinkCategory, i.e. 飲品) the
 // free-drink redemption would apply to, if any —
 // picks the most expensive one when more than one is in the cart
@@ -2088,7 +2097,8 @@ function buildOrderHistoryItem(order) {
   lines.className = "order-history-lines";
   (order.items || []).forEach((line) => {
     const div = document.createElement("div");
-    div.textContent = line.modifiers ? `${line.name}（${line.modifiers}）x${line.qty}` : `${line.name} x${line.qty}`;
+    const name = orderLineName(line);
+    div.textContent = line.modifiers ? `${name}（${line.modifiers}）x${line.qty}` : `${name} x${line.qty}`;
     lines.appendChild(div);
   });
   item.appendChild(lines);

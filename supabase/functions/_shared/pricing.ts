@@ -46,6 +46,7 @@ export interface MenuItem {
 
 export interface MenuCategory {
   category: string;
+  short?: string; // shown in front of the item name on orders
   items: MenuItem[];
 }
 
@@ -90,6 +91,7 @@ export interface PricedLine {
   unitPrice: number;
   subtotal: number;
   category: string;
+  categoryShort: string;
 }
 
 export type PricingErrorCode =
@@ -120,10 +122,10 @@ export class PricingError extends Error {
 export const MAX_LINES = 30;
 export const MAX_QTY = 20;
 
-function findItem(menu: MenuData, itemId: string): { item: MenuItem; category: string } | null {
+function findItem(menu: MenuData, itemId: string): { item: MenuItem; category: string; categoryShort: string } | null {
   for (const cat of menu.menu) {
     const item = cat.items.find((i) => i.id === itemId);
-    if (item) return { item, category: cat.category };
+    if (item) return { item, category: cat.category, categoryShort: cat.short ?? cat.category };
   }
   return null;
 }
@@ -302,7 +304,7 @@ export function priceLine(menu: MenuData, requestLine: unknown, lineIndex = 0): 
 
   const found = findItem(menu, itemId);
   if (!found) throw new PricingError("unknown_item", `unknown item "${itemId}"`, lineIndex);
-  const { item, category } = found;
+  const { item, category, categoryShort } = found;
 
   const sel = selection === undefined ? null : selection;
   validateSelection(menu, item, sel, lineIndex);
@@ -316,6 +318,7 @@ export function priceLine(menu: MenuData, requestLine: unknown, lineIndex = 0): 
     unitPrice,
     subtotal: unitPrice * (qty as number),
     category,
+    categoryShort,
   };
 }
 
@@ -330,7 +333,7 @@ export function priceLines(menu: MenuData, requestLines: unknown): PricedLine[] 
   return requestLines.map((line, i) => priceLine(menu, line, i));
 }
 
-/** The exact shape orders.items has always stored (staff/receipts/history read it). */
+/** The shape stored in orders.items (staff/receipts/history read it). Orders from before 2026-12-28 have no category. */
 export function toOrderItems(lines: PricedLine[]) {
-  return lines.map(({ id, name, modifiers, qty, subtotal }) => ({ id, name, modifiers, qty, subtotal }));
+  return lines.map(({ id, name, categoryShort, modifiers, qty, subtotal }) => ({ id, name, category: categoryShort, modifiers, qty, subtotal }));
 }

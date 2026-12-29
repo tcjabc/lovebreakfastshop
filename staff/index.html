@@ -326,15 +326,15 @@
   </template>
 
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.117.2/dist/umd/supabase.js"></script>
-  <script src="../supabase-config.js?v=20260928-2"></script>
+  <script src="../supabase-config.js?v=20261228"></script>
   <!-- Inert until 收據列印 is ON: staff.js's loadPrintScripts() loads these
        in order, reading the src (and ?v=) from here. receipt-logo.js must
        come first (it defines window.RECEIPT_LOGO); without it, labels print
        without the logo. Must sit above staff.js. -->
   <template id="print-scripts">
     <script src="../receipt-logo.js?v=20260928"></script>
-    <script src="../print.js?v=20261227"></script>
+    <script src="../print.js?v=20261228"></script>
   </template>
-  <script src="staff.js?v=20261228"></script>
+  <script src="staff.js?v=20261228-2"></script>
 </body>
 </html>
