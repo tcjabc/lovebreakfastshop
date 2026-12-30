@@ -1,13 +1,14 @@
 {
-  "version": "2026-12-28.2",
+  "version": "2026-12-30.1",
   "_notes": [
     "Single source of truth for the menu, prices, and pricing/pickup rules. Fetched at runtime by index.html/app.js and staff/index.html/staff.js (and, later, by the server-side place-order Edge Function) — replaces the old menu.js.",
     "ANY change to a price, option, add-on, item id, option/add-on id, or rule MUST bump \"version\".",
-    "Option and add-on \"id\"s are stable keys stored in customers' carts (and later sent to the server) — never rename or reuse one for a different meaning; add a new id instead. Display order is array order; a \"single\" group's FIRST option is its default.",
+    "Option and add-on \"id\"s are stable keys stored in customers' carts (and later sent to the server) — never rename or reuse one for a different meaning; add a new id instead. Display order is array order; a \"single\" group's FIRST option is its default unless the group is required.",
     "Item fields: id, name, nameEn (unused by design — all display text is Chinese-only, leave \"\"), then EITHER price OR priceThin/priceThick. priceThin/priceThick is used instead of price for items with a bread-thickness choice whose price delta isn't flat across items; priceThick: null means that item doesn't offer a thick option at all (no thickness picker is shown). modifierGroups references entries in the top-level modifierGroups by id; addons are checkboxes on that item. Extras (cheeseLettuce / cheeseOnly / lettuceOnly / cheeseEgg, 蛋餅類's 起司 and 生菜, 甜甜Der's 棉花糖) are listed per item: only what the printed menu has a box for.",
     "Category fields: category is the menu heading. short is what order lines show in front of the item name (吐司｜招牌肉排蛋), because names repeat across categories; it is saved with each order, so keep it short enough for the kitchen ticket.",
     "tags (optional): \"veg\" shows the 蛋奶素 badge; \"popular\" shows the 熱門 badge, and the first popular item of each category also gets a card in the 熱門商品 row. Never put a tag in the name: names are printed on receipts and saved with orders.",
     "SOURCE: the shop's printed menu (PDF, 2026.02.10), checked item by item on 2026-12-28 — see DOCS/menu-extracted.md for how its boxes and highlights map to this file, and the few places this file differs on purpose.",
+    "Group field required: true (single groups only): the group opens with nothing ticked, the customer must pick before adding the item, the pick is always written on the order, and place-order refuses a line without it. prompt is the message shown when the pick is missing. A single group without required opens on its first option, which is left off the order (原味).",
     "modifierGroups.submarineSauce: not one of the originally-built sample groups — added because 潛艇堡 (submarine sandwich) needs a sauce choice and none of the existing groups fit.",
     "rules.pickup: open/close are Asia/Taipei local times, close exclusive (the last slot starts at close - slotMinutes). app.js applies a fixed +08:00 offset (Taiwan has no DST), so timezone must stay Asia/Taipei. perSlot is the max orders per slot passed to reserve_pickup_slot(). minLeadMinutes: earliest selectable slot is now + this, rounded up to the next slot boundary.",
     "rules.stamp: the Weekday Stamp Card's Friday free drink applies to the most expensive line whose item is in drinkCategory, discounted by min(that line's unit price, freeDrinkCap)."
@@ -61,6 +62,8 @@
     "hotCold": {
       "label": "冰熱選擇",
       "type": "single",
+      "required": true,
+      "prompt": "請選擇冰或熱",
       "options": [
         {"id": "hot", "label": "熱", "price": 0},
         {"id": "iced", "label": "冰", "price": 0}
@@ -69,6 +72,8 @@
     "noodleSpice": {
       "label": "辣度選擇",
       "type": "single",
+      "required": true,
+      "prompt": "請選擇辣度",
       "options": [
         {"id": "sweet_spicy", "label": "甜辣", "price": 0},
         {"id": "extra_spicy", "label": "特辣", "price": 0},
@@ -78,6 +83,8 @@
     "eggDoneness": {
       "label": "熟度選擇",
       "type": "single",
+      "required": true,
+      "prompt": "請選擇熟度",
       "options": [
         {"id": "soft", "label": "半熟", "price": 0},
         {"id": "well_done", "label": "全熟", "price": 0}
@@ -86,6 +93,8 @@
     "submarineSauce": {
       "label": "醬料選擇",
       "type": "single",
+      "required": true,
+      "prompt": "請選擇醬料",
       "options": [
         {"id": "salsa", "label": "莎莎醬", "price": 0},
         {"id": "honey_mustard", "label": "蜂蜜芥末", "price": 0}

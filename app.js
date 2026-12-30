@@ -173,8 +173,10 @@ function groupOption(group, optionId) {
 }
 
 // A single group's picked option — its first option (the default) when
-// nothing was picked, same as the options sheet preselects.
+// nothing was picked, same as the options sheet preselects. A required
+// group has no default: null until the customer picks.
 function singlePick(group, picked) {
+  if (group.required && picked == null) return null;
   return groupOption(group, picked != null ? picked : group.options[0].id);
 }
 
@@ -202,13 +204,20 @@ function lineUnitPrice(item, selection) {
     if (group.type === "multi") {
       multiPicks(group, picked).forEach((option) => (total += option.price));
     } else {
-      total += singlePick(group, picked).price;
+      const option = singlePick(group, picked);
+      if (option) total += option.price;
     }
   });
 
   selectedAddons(item, selection).forEach((addon) => (total += addon.price));
 
   return total;
+}
+
+// The first required group with nothing picked yet, or null.
+function missingRequiredGroup(item, selection) {
+  const groups = (selection && selection.groups) || {};
+  return (item.modifierGroups || []).find((groupId) => modifierGroups[groupId].required && groups[groupId] == null) || null;
 }
 
 // Whether a selection (e.g. one restored from sessionStorage) only
@@ -232,7 +241,7 @@ function isValidSelection(item, selection) {
     if (group.type === "multi") return picked == null || (Array.isArray(picked) && picked.every(known));
     return picked == null || known(picked);
   });
-  if (!groupsOk) return false;
+  if (!groupsOk || missingRequiredGroup(item, selection)) return false;
 
   const addonIds = (item.addons || []).map((a) => a.id);
   return Array.isArray(selection.addons || []) && (selection.addons || []).every((id) => addonIds.includes(id));
@@ -256,9 +265,9 @@ function describeSelection(item, selection) {
       multiPicks(group, picked).forEach((option) => parts.push(`+${option.label}`));
     } else {
       const option = singlePick(group, picked);
-      // Only call out the choice when it's not the plain first option —
-      // e.g. "抓餅" is worth showing, "原味" isn't.
-      if (option !== group.options[0]) parts.push(option.label);
+      // A required choice is always named. Otherwise only call it out when
+      // it's not the plain first option — "抓餅" is worth showing, "原味" isn't.
+      if (option && (group.required || option !== group.options[0])) parts.push(option.label);
     }
   });
 
@@ -570,26 +579,48 @@ function updateCartBar() {
 // button styling as the checkout sheet.
 // ------------------------------------------------------------
 
-function buildOptionGroup({ title, name, type, options, isSelected, onSelect }) {
+function buildOptionGroup({ title, name, type, options, isSelected, onSelect, required = false }) {
   const wrap = document.createElement("div");
   wrap.className = "option-group";
+  // 熱/冰 are two large coloured buttons instead of the usual rows.
+  const isTemperature = options.every((opt) => TEMPERATURES[opt.label]);
 
   const heading = document.createElement("div");
   heading.className = "option-group-title";
   heading.textContent = title;
   wrap.appendChild(heading);
 
+  if (required) {
+    const badge = document.createElement("span");
+    badge.className = "option-required-badge";
+    badge.textContent = "必選";
+    heading.appendChild(badge);
+    wrap.setAttribute("role", "radiogroup");
+    wrap.setAttribute("aria-label", title);
+    wrap.setAttribute("aria-required", "true");
+  }
+
+  const rows = isTemperature ? document.createElement("div") : wrap;
+  if (isTemperature) {
+    rows.className = "temp-options";
+    wrap.appendChild(rows);
+  }
+
   options.forEach((opt) => {
     const row = document.createElement("label");
-    row.className = "option-row";
+    row.className = isTemperature ? `temp-option temp-option-${TEMPERATURES[opt.label]}` : "option-row";
 
     const input = document.createElement("input");
     input.type = type === "multi" ? "checkbox" : "radio";
     input.name = name;
+    input.value = opt.value;
     input.checked = isSelected(opt.value);
     input.addEventListener("change", () => {
       onSelect(opt.value);
       renderOptionsContent(); // re-render so checked state / subtotal stay in sync
+      // The re-render replaced the focused input; put a keyboard user back on it.
+      const again = document.querySelector(`#options-content input[name="${name}"][value="${opt.value}"]`);
+      if (again) again.focus({ preventScroll: true });
     });
 
     const span = document.createElement("span");
@@ -597,7 +628,7 @@ function buildOptionGroup({ title, name, type, options, isSelected, onSelect }) 
 
     row.appendChild(input);
     row.appendChild(span);
-    wrap.appendChild(row);
+    rows.appendChild(row);
   });
 
   return wrap;
@@ -631,6 +662,7 @@ function renderOptionsContent() {
         title: group.label,
         name: `opt-group-${groupId}`,
         type: group.type,
+        required: Boolean(group.required),
         options: group.options.map((o) => ({
           label: o.price ? `${o.label} (+NT$${o.price})` : o.label,
           value: o.id,
@@ -681,6 +713,25 @@ function updateOptionsSubtotal() {
   const unit = lineUnitPrice(activeOptionsItem, currentSelection);
   document.getElementById("options-subtotal").textContent = `NT$${unit * currentOptionsQty}`;
   updateOptionsQtyDisplay();
+  // aria-disabled, not disabled: a tap still has to say what's missing.
+  const missing = missingRequiredGroup(activeOptionsItem, currentSelection);
+  document.getElementById("options-add").setAttribute("aria-disabled", String(Boolean(missing)));
+}
+
+// Scrolls to the required group still unpicked and says what to pick. The
+// message goes away with the next re-render, i.e. on picking.
+function showRequiredPrompt(groupId) {
+  const input = document.querySelector(`#options-content input[name="opt-group-${groupId}"]`);
+  const wrap = input.closest(".option-group");
+  let message = wrap.querySelector(".option-required-message");
+  if (!message) {
+    message = document.createElement("p");
+    message.className = "option-required-message";
+    message.setAttribute("role", "alert");
+    wrap.appendChild(message);
+  }
+  message.textContent = modifierGroups[groupId].prompt;
+  wrap.scrollIntoView({ block: "center", behavior: "smooth" });
 }
 
 function openOptionsSheet(item) {
@@ -694,7 +745,7 @@ function openOptionsSheet(item) {
   };
   (item.modifierGroups || []).forEach((groupId) => {
     const group = modifierGroups[groupId];
-    currentSelection.groups[groupId] = group.type === "multi" ? [] : group.options[0].id;
+    currentSelection.groups[groupId] = group.type === "multi" ? [] : group.required ? null : group.options[0].id;
   });
 
   document.getElementById("options-title").textContent = item.name;
@@ -714,6 +765,11 @@ function closeOptionsSheet() {
 function confirmAddOptions() {
   const item = activeOptionsItem;
   const selection = currentSelection;
+  const missing = missingRequiredGroup(item, selection);
+  if (missing) {
+    showRequiredPrompt(missing);
+    return;
+  }
   const id = lineId(item.id, selection);
   const current = (cart[id] && cart[id].qty) || 0;
   cart[id] = { itemId: item.id, qty: current + currentOptionsQty, selection };
@@ -1259,13 +1315,14 @@ async function renderSheetCart() {
     row.innerHTML = `
       <span>
         ${orderLineName({ name: item.name, category: findItemShortCategory(item.id) })} × ${line.qty}
-        ${desc ? `<br><span class="sheet-item-mods">${desc}</span>` : ""}
+        ${desc ? `<br><span class="sheet-item-mods"></span>` : ""}
       </span>
       <span class="sheet-item-right">
         NT$${unit * line.qty}
         <button class="sheet-item-remove" aria-label="remove">✕</button>
       </span>
     `;
+    if (desc) appendModifiers(row.querySelector(".sheet-item-mods"), desc);
     row.querySelector(".sheet-item-remove").addEventListener("click", () => {
       delete cart[id];
       renderSheetCart();
@@ -1405,6 +1462,26 @@ function buildOrderFlexHeader(saved, withLogo) {
   };
 }
 
+// One item's text on the card. LINE colours part of a text only through
+// spans, so a line without 熱/冰 stays plain text. Same red and blue as
+// style.css's --color-hot / --color-cold.
+const FLEX_TEMPERATURE_COLORS = { hot: "#b5300a", cold: "#1d5fa8" };
+function flexItemText(item) {
+  const name = orderLineName(item);
+  if (!item.modifiers) return { text: `${name} x${item.qty}` };
+  const parts = modifierParts(item.modifiers);
+  if (!parts.some((part) => part.temperature)) return { text: `${name}（${item.modifiers}）x${item.qty}` };
+  return {
+    contents: [
+      { type: "span", text: `${name}（` },
+      ...parts.map(({ text, temperature }) =>
+        temperature ? { type: "span", text, color: FLEX_TEMPERATURE_COLORS[temperature], weight: "bold" } : { type: "span", text }
+      ),
+      { type: "span", text: `）x${item.qty}` },
+    ],
+  };
+}
+
 // Flex Message "receipt card" sent into the LINE chat after a
 // successful order — same Signature Red palette as style.css, hardcoded
 // here since Flex Message JSON is sent to LINE's API, not rendered by
@@ -1419,7 +1496,7 @@ function buildOrderFlexMessage(saved, note, pickupTimeText, { withLogo = true } 
     contents: [
       {
         type: "text",
-        text: item.modifiers ? `${orderLineName(item)}（${item.modifiers}）x${item.qty}` : `${orderLineName(item)} x${item.qty}`,
+        ...flexItemText(item),
         size: "sm",
         color: "#2b211c",
         flex: 4,
@@ -2098,7 +2175,13 @@ function buildOrderHistoryItem(order) {
   (order.items || []).forEach((line) => {
     const div = document.createElement("div");
     const name = orderLineName(line);
-    div.textContent = line.modifiers ? `${name}（${line.modifiers}）x${line.qty}` : `${name} x${line.qty}`;
+    if (line.modifiers) {
+      div.append(`${name}（`);
+      appendModifiers(div, line.modifiers);
+      div.append(`）x${line.qty}`);
+    } else {
+      div.textContent = `${name} x${line.qty}`;
+    }
     lines.appendChild(div);
   });
   item.appendChild(lines);
@@ -2897,6 +2980,23 @@ async function handlePlaceOrderFailure(result, lineKeys) {
       alert(`備註最多${NOTE_MAX_CHARS}字，請縮短後再送出。${ORDER_NOT_CHARGED}`);
       document.getElementById("order-note").focus();
       return;
+
+    // A line without its 冰/熱, 辣度… (the page doesn't let one be added).
+    case "choice_required": {
+      const key = lineKeys[result.line];
+      const item = cart[key] && findItem(cart[key].itemId);
+      if (!item) {
+        alert(`購物車內容需要更新，請重新整理頁面後再試。${ORDER_NOT_CHARGED}`);
+        return;
+      }
+      const groupId = missingRequiredGroup(item, cart[key].selection);
+      const prompt = groupId ? modifierGroups[groupId].prompt : "請選擇餐點選項";
+      delete cart[key];
+      updateCartBar();
+      await renderSheetCart();
+      alert(`「${item.name}」${prompt}。已先從購物車移除，請重新加入。${ORDER_NOT_CHARGED}`);
+      return;
+    }
 
     case "network":
       // The request may have been processed before the connection

@@ -524,6 +524,25 @@ kitchen ticket, customer label, checkout sheet, LINE card, order history.
 * On the kitchen ticket, a name too long for one line gets its quantity on
   the next line.
 
+## Required choices 必選, and the 熱/冰 colours
+
+`"required": true` on a group in `menu.json` (冰熱, 辣度, 熟度, 醬料; 13
+items) means the customer must pick. 餅皮 isn't required: it opens on 原味.
+
+* The group opens with nothing ticked. 加入購物車 is `aria-disabled`, not
+  `disabled`, so a tap can show the group's `prompt`.
+* The pick is always written on the order, so staff never have to guess.
+  An optional group's first option is still left off.
+* `place-order` refuses a line without it (400 `choice_required`). Never fall
+  back to the first option. `describeSelection()` in `app.js` and
+  `_shared/pricing.ts` must stay the same.
+* **熱 is red and 冰 is blue, and nothing else in an order's options is
+  coloured**, so those colours always mean temperature. The word is always
+  shown. `modifierParts()` in `supabase-config.js` matches whole options only.
+  Colours are `--color-hot`/`--color-cold` in both stylesheets, copied as
+  `FLEX_TEMPERATURE_COLORS` in `app.js` for the LINE card. Printed tickets
+  show the word only.
+
 ## Receipt printing: GB18030 encoding + daily order numbers
 
 Two related fixes landed together in commits `b6b1723`/`ab661d0`

@@ -11,10 +11,13 @@
 //   * add-ons are described in MENU order, like the client;
 //   * a single group's first option is the default and is never
 //     described; a missing single-group pick means that default;
+//   * a `required` single group has no default: its pick is always
+//     described, and a line without one is refused (choice_required);
 //   * a thick-capable item describes "厚片" for "thick" and "吐司" for
 //     anything else (including null), like the client;
 //   * selection null prices at the base price with no description,
-//     exactly as lineUnitPrice/describeSelection do for null.
+//     exactly as lineUnitPrice/describeSelection do for null (refused
+//     when the item has a required group).
 // Where the client silently tolerates something (duplicate ids, out-of-
 // range values), this REJECTS instead — the server is the gatekeeper.
 //
@@ -30,6 +33,8 @@ export interface MenuOption {
 export interface MenuGroup {
   label: string;
   type: "single" | "multi";
+  required?: boolean; // single groups only: no default, the customer must pick
+  prompt?: string; // shown by the app when the pick is missing
   options: MenuOption[];
 }
 
@@ -106,7 +111,8 @@ export type PricingErrorCode =
   | "unknown_option"
   | "unknown_addon"
   | "duplicate_id"
-  | "thickness_invalid";
+  | "thickness_invalid"
+  | "choice_required";
 
 export class PricingError extends Error {
   code: PricingErrorCode;
@@ -146,7 +152,14 @@ function hasDuplicates(ids: string[]): boolean {
 // Validates one line's selection against its item. Throws PricingError;
 // returns nothing — pricing/description below assume it passed.
 function validateSelection(menu: MenuData, item: MenuItem, selection: unknown, line: number): void {
-  if (selection === null) return; // base price, no description — see header
+  const requireChoices = (groups: Record<string, unknown>) => {
+    for (const groupId of item.modifierGroups || []) {
+      if (menu.modifierGroups[groupId].required && groups[groupId] == null) {
+        throw new PricingError("choice_required", `item ${item.id} needs a choice in group "${groupId}"`, line);
+      }
+    }
+  };
+  if (selection === null) return requireChoices({}); // base price, no description — see header
   if (typeof selection !== "object" || Array.isArray(selection)) {
     throw new PricingError("invalid_selection", `selection must be an object or null`, line);
   }
@@ -196,13 +209,14 @@ function validateSelection(menu: MenuData, item: MenuItem, selection: unknown, l
         throw new PricingError("duplicate_id", `duplicate option id in group "${groupId}"`, line);
       }
     } else {
-      if (picked === null) continue; // same as missing → default
+      if (picked === null) continue; // same as missing → default, or refused below if required
       if (typeof picked !== "string") {
         throw new PricingError("invalid_selection", `group "${groupId}" is single-choice; expected one option id`, line);
       }
       if (!known(picked)) throw new PricingError("unknown_option", `unknown option "${picked}" in group "${groupId}"`, line);
     }
   }
+  requireChoices(groups as Record<string, unknown>);
 
   // addons
   const addons = sel.addons ?? [];
@@ -280,7 +294,7 @@ function describeSelection(menu: MenuData, item: MenuItem, selection: Selection 
       multiPicks(group, picked).forEach((option) => parts.push(`+${option.label}`));
     } else {
       const option = singlePick(group, picked);
-      if (option !== group.options[0]) parts.push(option.label);
+      if (group.required || option !== group.options[0]) parts.push(option.label);
     }
   });
 

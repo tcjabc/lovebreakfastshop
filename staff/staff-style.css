@@ -6,6 +6,8 @@
   --color-primary: #e0132b;       /* primary buttons, prices, active states */
   --color-primary-hover: #b80e22; /* :hover/:active on primary-colored elements */
   --color-text: #2b211c;          /* dark warm gray — body text */
+  --color-hot: #b5300a;           /* 熱 only — deeper than --color-primary so it doesn't read as a button */
+  --color-cold: #1d5fa8;          /* 冰 only */
 
   --clay-line: #DCCBAE; /* hairline borders — not part of the palette, kept as-is */
   --amber: #C97C1E;     /* kept as a neutral so Pending stays distinguishable from Ready */
@@ -251,6 +253,10 @@ body {
   font-size: 16px;
   line-height: 1.5;
 }
+
+/* 熱 / 冰 in an order's options, see appendModifiers() in supabase-config.js. */
+.temp-hot { color: var(--color-hot); font-weight: 700; }
+.temp-cold { color: var(--color-cold); font-weight: 700; }
 
 .order-note {
   margin-bottom: 10px;

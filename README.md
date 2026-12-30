@@ -28,7 +28,10 @@ reused (they're stored in customers' carts) — see the file's own
 `tags` (`"veg"`, `"popular"`), never from its name; the 熱門商品 row
 shows the first popular item of each category. Each category's `short`
 is the name shown in front of its items on orders and tickets
-(吐司｜招牌肉排蛋). `DOCS/menu-extracted.md`
+(吐司｜招牌肉排蛋). An option group with `"required": true` opens with
+nothing ticked: the customer has to pick (熱 or 冰, for example), and the
+pick is always shown on the order. Its `prompt` is the message they see if
+they don't. A group without it opens on its first option. `DOCS/menu-extracted.md`
 says how the shop's printed menu maps to this file. Also update `shopInfo.name` to the real shop name.
 
 ## Step 2 — Host the files

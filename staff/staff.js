@@ -528,7 +528,7 @@ function buildCard(order) {
     if (item.modifiers) {
       const mods = document.createElement("div");
       mods.className = "order-modifiers";
-      mods.textContent = item.modifiers;
+      appendModifiers(mods, item.modifiers);
       itemsEl.appendChild(mods);
     }
   });

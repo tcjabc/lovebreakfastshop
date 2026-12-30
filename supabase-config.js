@@ -15,6 +15,28 @@ function orderLineName(line) {
   return line.category ? `${line.category}｜${line.name}` : line.name;
 }
 
+// 熱 and 冰 are coloured wherever an order's options are shown, and only
+// those two words: red and blue always mean temperature.
+const TEMPERATURES = { 熱: "hot", 冰: "cold" };
+
+// Splits an order line's options text ("熱、+起司") into pieces, each
+// marked "hot", "cold" or null. Only a whole option counts, so a word
+// that merely contains 熱 or 冰 is never coloured.
+function modifierParts(modifiers) {
+  return modifiers.split(/(、)/).map((text) => ({ text, temperature: TEMPERATURES[text] || null }));
+}
+
+// Adds that text to an element, with .temp-hot / .temp-cold on the words.
+function appendModifiers(el, modifiers) {
+  modifierParts(modifiers).forEach(({ text, temperature }) => {
+    if (!temperature) return el.append(text);
+    const span = document.createElement("span");
+    span.className = `temp-${temperature}`;
+    span.textContent = text;
+    el.append(span);
+  });
+}
+
 // The customer app's ONLY direct table access through this client is
 // the pickup_slots availability read in app.js (getPickupSlotTakenCounts()).
 // Members, orders and favourites all go through LIFF-verified Edge
